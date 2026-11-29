@@ -2,6 +2,7 @@
 
 #include "capture/screencapture.h"
 #include "capture/scrollcapture.h"
+#include "platform/scrolleventmonitor.h"
 #include "ui/longcapture/longcaptureframe.h"
 #include "ui/longcapture/longcapturepreview.h"
 #include "ui/longcapture/longcapturesidebar.h"
@@ -75,10 +76,18 @@ void LongCaptureSession::start(const QRect& region)
     m_sidebar = new LongCaptureSidebar;
     m_scroll = new ScrollCapture(this);
 
+    if (!m_scrollEvents) {
+        m_scrollEvents = new ScrollEventMonitor(this);
+        connect(m_scrollEvents, &ScrollEventMonitor::scrolled, this, [this] {
+            if (m_scroll)
+                m_scroll->requestCapture();
+        });
+    }
+
     connect(m_scroll, &ScrollCapture::previewChanged, this,
-            [this](const QImage& thumbnail, int logicalHeight) {
+            [this](const QImage& thumbnail, int thumbnailRows, int logicalHeight) {
                 if (m_sidebar)
-                    m_sidebar->setCapture(thumbnail, logicalHeight);
+                    m_sidebar->setCapture(thumbnail, thumbnailRows, logicalHeight);
             });
     connect(m_sidebar, &LongCaptureSidebar::finishRequested, this, &LongCaptureSession::finish);
     connect(m_sidebar, &LongCaptureSidebar::cancelRequested, this, &LongCaptureSession::cancel);
@@ -129,6 +138,12 @@ void LongCaptureSession::start(const QRect& region)
         ? ScrollCapture::kFirstDelayMs
         : kSidebarHintMs + ScrollCapture::kFirstDelayMs;
     m_scroll->start(region, firstDelayMs);
+
+    // 首帧之后再监听滚动，避免提示期/首帧前的滚轮事件提前触发抓屏
+    QTimer::singleShot(firstDelayMs, this, [this] {
+        if (m_active && m_scrollEvents)
+            m_scrollEvents->start();
+    });
 }
 
 void LongCaptureSession::finish()
@@ -154,6 +169,8 @@ void LongCaptureSession::closeWindows()
 
 void LongCaptureSession::cleanup()
 {
+    if (m_scrollEvents)
+        m_scrollEvents->stop();
     if (m_scroll) {
         m_scroll->deleteLater();
         m_scroll = nullptr;
@@ -164,16 +181,25 @@ void LongCaptureSession::cleanup()
 
 void LongCaptureSession::showPreview(const QImage& image)
 {
-    QScreen* screen = QGuiApplication::screenAt(m_region.center());
+    // 以选区起点选屏：跨屏框选时起点才是用户实际操作的那一侧
+    QScreen* screen = QGuiApplication::screenAt(m_region.topLeft());
+    if (!screen)
+        screen = QGuiApplication::screenAt(m_region.center());
     if (!screen)
         screen = QGuiApplication::primaryScreen();
-    const QRect available = screen ? screen->availableGeometry() : QRect(0, 0, 1920, 1080);
+    const QRect available = screen ? screen->availableGeometry()
+                                   : ScreenCapture::virtualGeometry();
 
     auto* preview = new LongCapturePreview(image, available);
     m_preview = preview;
 
     QRect geometry(QPoint(0, 0), preview->size());
     geometry.moveCenter(available.center());
+    // 预览比可用区还大时也要贴住该屏，不能让左上角跑到相邻屏幕
+    geometry.setLeft(qBound(available.left(), geometry.left(),
+                            qMax(available.left(), available.right() - geometry.width() + 1)));
+    geometry.setTop(qBound(available.top(), geometry.top(),
+                           qMax(available.top(), available.bottom() - geometry.height() + 1)));
     preview->move(geometry.topLeft());
 
     connect(preview, &LongCapturePreview::accepted, this, [this, image] {
@@ -184,9 +210,17 @@ void LongCaptureSession::showPreview(const QImage& image)
         m_active = false;
         emit saveRequested(image);
     });
-    connect(preview, &LongCapturePreview::pinRequested, this, [this, image, available] {
+    connect(preview, &LongCapturePreview::pinRequested, this, [this, image, preview] {
         m_active = false;
-        pinImage(image, m_region.topLeft(), available);
+        // 用户可能已把预览拖到另一块屏，钉图应跟随预览当前所在屏
+        QScreen* targetScreen = QGuiApplication::screenAt(preview->frameGeometry().center());
+        if (!targetScreen)
+            targetScreen = QGuiApplication::screenAt(m_region.topLeft());
+        if (!targetScreen)
+            targetScreen = QGuiApplication::primaryScreen();
+        const QRect targetAvailable = targetScreen ? targetScreen->availableGeometry()
+                                                   : ScreenCapture::virtualGeometry();
+        pinImage(image, preview->frameGeometry().topLeft(), targetAvailable);
     });
     connect(preview, &LongCapturePreview::canceled, this, [this] {
         m_active = false;
@@ -216,8 +250,10 @@ void LongCaptureSession::pinImage(const QImage& image, const QPoint& preferred,
 
     auto* pin = new PinWindow(pixmap, fitScale);
     const QPoint position(
-        qBound(available.left(), preferred.x(), available.right() - pin->width() + 1),
-        qBound(available.top(), preferred.y(), available.bottom() - pin->height() + 1));
+        qBound(available.left(), preferred.x(),
+               qMax(available.left(), available.right() - pin->width() + 1)),
+        qBound(available.top(), preferred.y(),
+               qMax(available.top(), available.bottom() - pin->height() + 1)));
     pin->move(position);
     pin->show();
     pin->raise();

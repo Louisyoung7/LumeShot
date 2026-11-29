@@ -13,6 +13,9 @@ QRect virtualGeometry();
 // 抓取整个虚拟桌面，返回的 pixmap 覆盖 virtualGeometry
 QPixmap grabDesktop();
 
+// 只抓取 rect 覆盖的屏幕区域，rect 使用虚拟桌面的 Qt 逻辑坐标
+QPixmap grabRegion(const QRect& rect);
+
 // 从桌面图里裁剪一块区域，rect 使用桌面坐标（相对 virtualGeometry 左上角）
 QPixmap crop(const QPixmap& desktop, const QRect& rect);
 

@@ -5,6 +5,8 @@
 #include <QWidget>
 
 class QLabel;
+class ThumbnailModel;
+class ThumbnailView;
 
 class LongCaptureSidebar : public QWidget {
     Q_OBJECT
@@ -12,8 +14,8 @@ class LongCaptureSidebar : public QWidget {
 public:
     explicit LongCaptureSidebar(QWidget* parent = nullptr);
 
-    // thumbnail 为拼接结果的缩略图，logicalHeight 为已截取的逻辑高度
-    void setCapture(const QImage& thumbnail, int logicalHeight);
+    // thumbnail 为缩略图缓冲，thumbnailRows 为其中有效行数，logicalHeight 为已截取的逻辑高度
+    void setCapture(const QImage& thumbnail, int thumbnailRows, int logicalHeight);
 
 signals:
     void finishRequested();
@@ -24,6 +26,7 @@ protected:
     void keyPressEvent(QKeyEvent* event) override;
 
 private:
-    QLabel* m_preview = nullptr;
+    ThumbnailModel* m_thumbnailModel = nullptr;
+    ThumbnailView* m_preview = nullptr;
     QLabel* m_sizeLabel = nullptr;
 };

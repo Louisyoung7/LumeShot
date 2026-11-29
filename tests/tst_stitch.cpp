@@ -17,6 +17,10 @@ private slots:
     void detectsFastScroll();
     void identicalFrameReportsNoScroll();
     void staticFrameWithAnimationReportsNoScroll();
+    void tooltipIsTransientOverlay();
+    void tooltipOnScrollFrameIsArtifact();
+    void persistentTooltipIsStaticOverlay();
+    void scrollDoesNotLookLikeStaticOverlay();
     void unrelatedFrameReportsNoMatch();
     void overlapBelowMinimumIsRejected();
     void toleratesBrightnessShift();
@@ -31,6 +35,7 @@ private slots:
     void rejectsReverseScroll();
     void rejectsSizeMismatch();
     void detectsBlankStrip();
+    void evaluateOverlapProvidesConfidence();
     void keepsPerformanceBudget();
 };
 
@@ -67,6 +72,39 @@ void TestStitch::staticFrameWithAnimationReportsNoScroll()
     const QImage frame = withAnimation(pageFrame(0), 1);
 
     QCOMPARE(stitch::detectOverlap(tail, frame), -1);
+}
+
+void TestStitch::tooltipIsTransientOverlay()
+{
+    const QImage plain = pageFrame(0);
+    const QImage tooltip = withTooltip(plain, 120, 80, 70, 24);
+
+    QVERIFY(stitch::isTransientOverlay(plain, tooltip));
+    QCOMPARE(stitch::detectOverlap(plain, tooltip), -1);
+}
+
+void TestStitch::tooltipOnScrollFrameIsArtifact()
+{
+    const QImage tail = pageFrame(0);
+    const QImage frame = withTooltip(pageFrame(40), 120, 80, 70, 24);
+
+    QVERIFY(stitch::hasOverlayArtifact(stitch::makeProfile(tail), stitch::makeProfile(frame),
+                                       260));
+}
+
+void TestStitch::persistentTooltipIsStaticOverlay()
+{
+    const QImage previous = withTooltip(pageFrame(0), 120, 80, 70, 24);
+    const QImage current = withTooltip(pageFrame(40), 120, 80, 70, 24);
+
+    QVERIFY(stitch::hasStaticOverlay(stitch::makeProfile(previous),
+                                     stitch::makeProfile(current)));
+}
+
+void TestStitch::scrollDoesNotLookLikeStaticOverlay()
+{
+    QVERIFY(!stitch::hasStaticOverlay(stitch::makeProfile(pageFrame(0)),
+                                      stitch::makeProfile(pageFrame(40))));
 }
 
 void TestStitch::unrelatedFrameReportsNoMatch()
@@ -165,6 +203,21 @@ void TestStitch::detectsBlankStrip()
     QVERIFY(stitch::hasVisibleContent(text));
 
     QVERIFY(!stitch::hasVisibleContent(QImage()));
+}
+
+void TestStitch::evaluateOverlapProvidesConfidence()
+{
+    const stitch::Profile tail = stitch::makeProfile(pageFrame(0));
+    const stitch::Profile frame = stitch::makeProfile(pageFrame(40));
+
+    const stitch::OverlapResult result = stitch::evaluateOverlap(tail, frame);
+    QCOMPARE(result.overlap, 260);
+    QVERIFY(result.confidence > 0.0);
+    QVERIFY(result.confidence <= 1.0);
+
+    const stitch::OverlapResult same = stitch::evaluateOverlap(tail, tail);
+    QCOMPARE(same.overlap, -1);
+    QCOMPARE(same.confidence, 1.0);
 }
 
 void TestStitch::keepsPerformanceBudget()

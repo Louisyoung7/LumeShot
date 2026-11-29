@@ -2,8 +2,13 @@
 // 不依赖计时器、抓屏和界面，便于单元测试。
 #pragma once
 
+#include "capture/overlapdetector.h"
+#include "capture/stitch.h"
+
 #include <QImage>
 #include <QVector>
+
+#include <memory>
 
 class ScrollSession {
 public:
@@ -19,9 +24,11 @@ public:
         Outcome outcome = Outcome::Ignored;
         QImage piece;  // 仅 Appended 时有效：本帧新增的部分
         int overlap = 0; // 判定得到的重叠行数，-1 表示没有滚动
+        double confidence = 0.0; // 本次判定的置信度，0~1
     };
 
-    explicit ScrollSession(int maxHeight = 20000);
+    explicit ScrollSession(int maxHeight = 20000,
+                           std::unique_ptr<OverlapDetector> detector = nullptr);
 
     void reset();
     Result addFrame(const QImage& frame);
@@ -36,15 +43,19 @@ public:
 
 private:
     static constexpr int kMaxConsecutiveMisses = 3;
+    static constexpr int kMaxOverlaySkips = 8; // 连续跳过浮层帧的上限，避免永久停滞
 
     void updateTail(const QImage& frame, int overlap);
     Result appendWholeFrame(const QImage& frame);
 
     int m_maxHeight;
-    QImage m_tail;            // 已拼接结果底部最多一屏的画面
-    QImage m_previousFrame;   // 上一帧原始画面，用于判断是否真的在滚动
-    QVector<QImage> m_pieces; // 每帧新增的行
+    QImage m_tail;                 // 已拼接结果底部最多一屏的画面
+    stitch::Profile m_tailProfile; // m_tail 的描述子
+    stitch::Profile m_previousProfile; // 上一帧描述子，用于判断是否真的在滚动
+    QVector<QImage> m_pieces;      // 每帧新增的行
     int m_totalHeight = 0;    // 物理像素
     int m_misses = 0;         // 连续匹配失败的帧数
+    int m_overlaySkips = 0;   // 连续跳过的浮层帧数
     qreal m_devicePixelRatio = 1.0;
+    std::unique_ptr<OverlapDetector> m_detector;
 };

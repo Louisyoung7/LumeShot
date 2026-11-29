@@ -10,6 +10,7 @@ class LongCaptureFrame;
 class LongCapturePreview;
 class LongCaptureSidebar;
 class ScrollCapture;
+class ScrollEventMonitor;
 
 class LongCaptureSession : public QObject {
     Q_OBJECT
@@ -43,6 +44,7 @@ private:
     QPointer<LongCaptureSidebar> m_sidebar;
     QPointer<LongCapturePreview> m_preview;
     QPointer<ScrollCapture> m_scroll;
+    ScrollEventMonitor* m_scrollEvents = nullptr; // 全局滚轮事件监听器
     QRect m_region;
     bool m_active = false;
 };

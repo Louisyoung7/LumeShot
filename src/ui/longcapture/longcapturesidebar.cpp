@@ -1,8 +1,12 @@
 #include "ui/longcapture/longcapturesidebar.h"
 
+#include "ui/longcapture/thumbnailmodel.h"
+#include "ui/longcapture/thumbnailview.h"
+
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QPaintEvent>
 #include <QPainter>
 #include <QPushButton>
 #include <QVBoxLayout>
@@ -26,10 +30,10 @@ LongCaptureSidebar::LongCaptureSidebar(QWidget* parent)
     layout->setSpacing(8);
     layout->setSizeConstraint(QLayout::SetFixedSize);
 
-    m_preview = new QLabel(this);
+    m_thumbnailModel = new ThumbnailModel(QSize(kPreviewWidth, kPreviewHeight), 0.8, this);
+    m_preview = new ThumbnailView(this);
     m_preview->setFixedSize(kPreviewWidth, kPreviewHeight);
-    m_preview->setAlignment(Qt::AlignCenter);
-    m_preview->setStyleSheet(QStringLiteral("background: rgba(0, 0, 0, 90);"));
+    m_preview->setModel(m_thumbnailModel);
     layout->addWidget(m_preview);
 
     m_sizeLabel = new QLabel(QStringLiteral("已截取 0 px"), this);
@@ -56,13 +60,10 @@ LongCaptureSidebar::LongCaptureSidebar(QWidget* parent)
     connect(cancelButton, &QPushButton::clicked, this, &LongCaptureSidebar::cancelRequested);
 }
 
-void LongCaptureSidebar::setCapture(const QImage& thumbnail, int logicalHeight)
+void LongCaptureSidebar::setCapture(const QImage& thumbnail, int thumbnailRows,
+                                    int logicalHeight)
 {
-    if (!thumbnail.isNull()) {
-        // 整张缩略图等比塞进预览区，随截取长度变长能直观看到截了多少
-        m_preview->setPixmap(QPixmap::fromImage(thumbnail).scaled(
-            kPreviewWidth, kPreviewHeight, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    }
+    m_thumbnailModel->setThumbnail(thumbnail, thumbnailRows);
     m_sizeLabel->setText(QStringLiteral("已截取 %1 px").arg(logicalHeight));
 }
 

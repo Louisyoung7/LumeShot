@@ -25,7 +25,7 @@ if(NOT Qt6_FOUND AND EXISTS "$ENV{HOME}/Qt")
     endif()
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Gui Network)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Gui Network Concurrent)
 find_package(X11 REQUIRED)
 
 # 源文件按模块分组，目录即模块边界：
@@ -44,8 +44,11 @@ set(LUMESHOT_APP_SOURCES
 
 set(LUMESHOT_CAPTURE_SOURCES
     src/capture/screencapture.cpp
+    src/capture/qtframesource.cpp
     src/capture/scrollcapture.cpp
+    src/capture/scrollprocessor.cpp
     src/capture/scrollsession.cpp
+    src/capture/overlapdetector.cpp
     src/capture/stitch.cpp
 )
 
@@ -64,6 +67,7 @@ set(LUMESHOT_OUTPUT_SOURCES
 set(LUMESHOT_PLATFORM_SOURCES
     src/platform/autostart.cpp
     src/platform/globalhotkey.cpp
+    src/platform/scrolleventmonitor.cpp
 )
 
 set(LUMESHOT_UPDATE_SOURCES
@@ -80,6 +84,8 @@ set(LUMESHOT_UI_SOURCES
     src/ui/longcapture/longcaptureframe.cpp
     src/ui/longcapture/longcapturepreview.cpp
     src/ui/longcapture/longcapturesidebar.cpp
+    src/ui/longcapture/thumbnailmodel.cpp
+    src/ui/longcapture/thumbnailview.cpp
     src/ui/settings/hotkeyedit.cpp
     src/ui/settings/settingsdialog.cpp
 )
@@ -105,6 +111,7 @@ target_link_libraries(lumeshot PRIVATE
     Qt6::Widgets
     Qt6::Gui
     Qt6::Network
+    Qt6::Concurrent
     X11::X11
     ${X11_Xi_LIB}
 )
@@ -145,6 +152,7 @@ install(SCRIPT ${deploy_script})
 add_executable(lumeshot-replay
     tools/scrollreplay.cpp
     src/capture/scrollsession.cpp
+    src/capture/overlapdetector.cpp
     src/capture/stitch.cpp
 )
 target_include_directories(lumeshot-replay PRIVATE src)
