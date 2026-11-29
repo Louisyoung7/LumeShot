@@ -67,6 +67,14 @@ ScrollSession::Result ScrollSession::addFrame(const QImage& frame)
         return {Outcome::NoScroll, {}, -1};
     }
 
+    // 页面在滚动，但某个同坐标小区域一直不变：多半是持续显示的悬停提示窗
+    if (m_overlaySkips < kMaxOverlaySkips
+        && m_detector->hasStaticOverlay(m_previousProfile, frameProfile)) {
+        ++m_overlaySkips;
+        m_misses = 0;
+        return {Outcome::NoScroll, {}, -1, 1.0};
+    }
+
     const MatchResult match = m_detector->detect(m_tailProfile, frameProfile);
     const int overlap = match.overlap;
     if (match.reason == MatchReason::NoScroll) {

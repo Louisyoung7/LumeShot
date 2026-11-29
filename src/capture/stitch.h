@@ -67,8 +67,11 @@ bool framesMostlySame(const Profile& previous, const Profile& current);
 bool isTransientOverlay(const QImage& previous, const QImage& current);
 bool isTransientOverlay(const Profile& previous, const Profile& current);
 
-// 在已知重叠行数下，tail 与当前帧的重叠区是否只是多了局部浮层。
-bool hasOverlayArtifactAtOverlap(const Profile& tail, const Profile& frame, int overlap);
+// 已知重叠行数时，重叠区是否只是多了局部浮层。
+bool hasOverlayArtifact(const Profile& tail, const Profile& frame, int overlap);
+
+// 两帧同坐标比较：页面在滚动，但某块小区域保持不变，通常是持续显示的浮层。
+bool hasStaticOverlay(const Profile& previous, const Profile& current);
 
 // 一段画面是否含有实际内容。整条纵向几乎不变（纯背景或纯色条）时返回 false，
 // 用于识别页面到底后回弹露出的背景，避免反复追加空白条。

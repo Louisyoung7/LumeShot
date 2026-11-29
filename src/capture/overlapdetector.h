@@ -26,6 +26,8 @@ public:
                                     const stitch::Profile& current) = 0;
     virtual bool hasOverlayArtifact(const stitch::Profile& tail, const stitch::Profile& frame,
                                     int overlap) = 0;
+    virtual bool hasStaticOverlay(const stitch::Profile& previous,
+                                  const stitch::Profile& current) = 0;
     virtual bool hasReliableTexture(const stitch::Profile& frame) = 0;
 };
 
@@ -39,5 +41,7 @@ public:
                             const stitch::Profile& current) override;
     bool hasOverlayArtifact(const stitch::Profile& tail, const stitch::Profile& frame,
                             int overlap) override;
+    bool hasStaticOverlay(const stitch::Profile& previous,
+                          const stitch::Profile& current) override;
     bool hasReliableTexture(const stitch::Profile& frame) override;
 };

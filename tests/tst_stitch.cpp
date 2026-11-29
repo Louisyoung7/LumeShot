@@ -19,6 +19,8 @@ private slots:
     void staticFrameWithAnimationReportsNoScroll();
     void tooltipIsTransientOverlay();
     void tooltipOnScrollFrameIsArtifact();
+    void persistentTooltipIsStaticOverlay();
+    void scrollDoesNotLookLikeStaticOverlay();
     void unrelatedFrameReportsNoMatch();
     void overlapBelowMinimumIsRejected();
     void toleratesBrightnessShift();
@@ -86,8 +88,23 @@ void TestStitch::tooltipOnScrollFrameIsArtifact()
     const QImage tail = pageFrame(0);
     const QImage frame = withTooltip(pageFrame(40), 120, 80, 70, 24);
 
-    QVERIFY(stitch::hasOverlayArtifactAtOverlap(stitch::makeProfile(tail),
-                                                stitch::makeProfile(frame), 260));
+    QVERIFY(stitch::hasOverlayArtifact(stitch::makeProfile(tail), stitch::makeProfile(frame),
+                                       260));
+}
+
+void TestStitch::persistentTooltipIsStaticOverlay()
+{
+    const QImage previous = withTooltip(pageFrame(0), 120, 80, 70, 24);
+    const QImage current = withTooltip(pageFrame(40), 120, 80, 70, 24);
+
+    QVERIFY(stitch::hasStaticOverlay(stitch::makeProfile(previous),
+                                     stitch::makeProfile(current)));
+}
+
+void TestStitch::scrollDoesNotLookLikeStaticOverlay()
+{
+    QVERIFY(!stitch::hasStaticOverlay(stitch::makeProfile(pageFrame(0)),
+                                      stitch::makeProfile(pageFrame(40))));
 }
 
 void TestStitch::unrelatedFrameReportsNoMatch()

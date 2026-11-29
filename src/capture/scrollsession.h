@@ -43,7 +43,7 @@ public:
 
 private:
     static constexpr int kMaxConsecutiveMisses = 3;
-    static constexpr int kMaxOverlaySkips = 3; // 连续跳过浮层帧的上限，避免永久停滞
+    static constexpr int kMaxOverlaySkips = 8; // 连续跳过浮层帧的上限，避免永久停滞
 
     void updateTail(const QImage& frame, int overlap);
     Result appendWholeFrame(const QImage& frame);

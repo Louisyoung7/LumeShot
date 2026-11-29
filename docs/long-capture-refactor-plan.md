@@ -289,6 +289,8 @@ FrameSource
 
 状态：已完成（HeuristicDetector + 置信度透出）。
 
+补充：针对鼠标悬停浮层，增加了同坐标静态小块检测、多区域变化统计，并将连续跳过上限提高到 8 帧。
+
 优先级：中。
 
 ### 现状
@@ -391,10 +393,84 @@ MatchResult {
 - FrameSource 抽象（默认 QtFrameSource）。
 - 预览模型/视图分离（ThumbnailModel + ThumbnailView，压缩档位 ×0.8）。
 - 匹配算法策略化（OverlapDetector + HeuristicDetector + 置信度）。
+- 悬停浮层增强检测（多区域变化统计 + 同坐标静态小块 + 跳过上限 8）。
 
 未完成：
 
 - FeatureDetector（可选，未来接 OpenCV/其他特征算法）。
 - X11ShmFrameSource（可选，按规划后置）。
-- 匹配算法策略化。
 - 分块输出。
+
+---
+
+## 9. 实施总结
+
+### 9.1 最终架构
+
+```text
+XInput2 滚轮事件 / watchdog
+        ↓
+ScrollCapture（GUI）
+  - 只抓选区
+  - 只做事件分发和生命周期
+        ↓ QImage
+ScrollProcessor（常驻 worker 线程）
+  - ScrollSession 状态机
+  - OverlapDetector 匹配策略
+  - 缩略图缓存构建
+  - 调试导出 / 最终合成
+        ↓ 信号
+LongCaptureSidebar（ThumbnailModel + ThumbnailView）
+  - 模型负责整图适配、按档压缩
+  - 视图只做 1:1 绘制
+```
+
+关键解耦：
+
+- 抓屏源：`FrameSource` 接口，当前默认 `QtFrameSource`。
+- 匹配算法：`OverlapDetector` 接口，当前默认 `HeuristicDetector`。
+- 预览：`ThumbnailModel` 与 `ThumbnailView` 分离。
+- 线程：GUI 只负责抓屏与事件，耗时逻辑都在 worker。
+
+### 9.2 实际效果
+
+真实双屏 X11 环境、当前 CodeBuddy 对话区域测试：
+
+- 先向上滚动预留内容，再启动长截图向下滚动。
+- 抓屏耗时 median 约 6ms，最大约 10ms。
+- 后台匹配耗时 median 约 23ms，最高约 40ms，均在 worker。
+- GUI 回调基本为 0ms。
+- 一次穿插鼠标悬停动作的测试：16 帧中 9 次有效追加，最终长图 1380px，没有 `no-match`。
+
+体验变化：
+
+- 从固定 200ms 轮询变成“滚一下抓一下”，watchdog 只做兜底。
+- 鼠标移动不再被拼接计算阻塞。
+- 侧栏预览不再每次整体缩放，而是按 ×0.8 档位压缩并缓存。
+- 双屏下结果预览与钉图会留在操作屏或用户拖到的屏。
+- 悬停提示窗、按钮高亮等局部浮层更难进入最终结果。
+
+### 9.3 仍然存在的限制
+
+- 当前匹配仍是启发式规则，重复纹理、固定页头、极端快速滚动仍可能误判。
+- 向上滚动不会回退已截内容，这是既有产品决策。
+- `X11ShmFrameSource` 和 `FeatureDetector` 尚未实现，保留为可选后续工作。
+- 最终长图仍是一次性合成，极大高度下可继续做分块输出优化。
+
+### 9.4 回归验证方式
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
+cmake --build build -j4
+ctest --test-dir build --output-on-failure
+```
+
+调试与复现：
+
+```bash
+LUMESHOT_SCROLL_TIMING=1 ./build/lumeshot
+LUMESHOT_SCROLL_DEBUG=$PWD/build/scroll-debug ./build/lumeshot
+./build/lumeshot-replay <导出的帧目录>
+```
+
+真机验收时务必先向上滚动一段距离，再启动长截图向下滚动；当前实现不支持向上回退。

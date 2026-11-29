@@ -30,11 +30,20 @@ constexpr double kContentRowDifference = 4.0; // 与首行差异超过该值视�
 
 // 悬停浮层：小面积、局部、框外区域保持对齐
 constexpr int kOverlayPixelDifference = 12;  // 单像素灰阶差，超过噪声容差
-constexpr int kOverlayRowPercent = 20;       // 变化行跨度上限
-constexpr int kOverlayColumnPercent = 50;    // 变化列跨度上限
-constexpr int kOverlayAreaPercent = 8;       // 变化框面积上限
-constexpr int kUnchangedRowPercent = 90;     // 框外必须保持一致的行比例
+constexpr int kOverlayRowPercent = 20;       // 变化行数占比上限
+constexpr int kOverlayColumnPercent = 50;    // 变化列数占比上限
+constexpr int kOverlayAreaPercent = 8;       // 变化像素占比上限
+constexpr int kOverlayMaxRows = 64;          // 允许多个小区域，行跨度设绝对上限
+constexpr int kOverlayMaxPixels = 1200;      // 小片段里也允许一定面积的浮层
+constexpr int kUnchangedRowPercent = 90;     // 变化行之外必须保持一致的行比例
 constexpr int kMinimumOverlayPixels = 4;     // 至少几个像素才算浮层
+constexpr int kStaticPixelDifference = 4;    // 同坐标近似不变，认为是静止浮层
+constexpr int kChangedRowMinPercent = 50;    // 浮层框外至少一半行发生变化才认为在滚动
+constexpr int kRowChangedPixelPercent = 60;  // 一行超过 60% 像素变化才算滚动行
+constexpr int kMinimumStaticRows = 4;        // 静止区域至少几行
+constexpr int kOverlayTileSize = 8;          // 用小块密度定位浮层，避开散落噪声
+constexpr int kOverlayTileDensityPercent = 50;
+constexpr int kMinimumDenseTiles = 2;
 
 // 把画面缩成窄条，每行每栏提取三个特征
 Profile buildProfile(const QImage& source)
@@ -350,8 +359,8 @@ bool mostlySame(const Profile& a, const Profile& b)
     return sameRows * 100 >= a.height * kSameRowPercent;
 }
 
-// 指定行区间内是否只是多了一块紧凑浮层：先按栏抵消整体亮度变化，
-// 再要求变化区域足够小，且框外绝大多数行与另一帧 1:1 对齐。
+// 指定行区间内是否只是少量局部浮层变化：先按栏抵消整体亮度变化，
+// 再要求变化行/列/像素足够少，且未变化行绝大多数与另一帧 1:1 对齐。
 bool hasLocalChange(const Profile& a, const Profile& b, int aStart, int bStart, int rows)
 {
     if (rows <= 0 || a.width != b.width || a.width < 3 || a.height == 0
@@ -372,10 +381,10 @@ bool hasLocalChange(const Profile& a, const Profile& b, int aStart, int bStart, 
         weightedBase[c] /= rows;
     }
 
-    int minX = a.width;
-    int maxX = -1;
-    int minY = rows;
-    int maxY = -1;
+    std::vector<char> rowChanged(std::size_t(rows), 0);
+    std::vector<char> columnChanged(std::size_t(a.width), 0);
+    int changedRows = 0;
+    int changedColumns = 0;
     int changedPixels = 0;
 
     for (int y = 0; y < rows; ++y) {
@@ -394,30 +403,32 @@ bool hasLocalChange(const Profile& a, const Profile& b, int aStart, int bStart, 
                 if (diff < kOverlayPixelDifference)
                     continue;
                 ++changedPixels;
-                minX = std::min(minX, x);
-                maxX = std::max(maxX, x);
-                minY = std::min(minY, y);
-                maxY = std::max(maxY, y);
+                if (!rowChanged[std::size_t(y)]) {
+                    rowChanged[std::size_t(y)] = 1;
+                    ++changedRows;
+                }
+                if (!columnChanged[std::size_t(x)]) {
+                    columnChanged[std::size_t(x)] = 1;
+                    ++changedColumns;
+                }
             }
         }
     }
 
-    if (changedPixels < kMinimumOverlayPixels || maxX < 0)
+    if (changedPixels < kMinimumOverlayPixels || changedRows == 0)
         return false;
 
-    const int rowSpan = maxY - minY + 1;
-    const int colSpan = maxX - minX + 1;
-    if (rowSpan * 100 > rows * kOverlayRowPercent)
-        return false;
-    if (colSpan * 100 > a.width * kOverlayColumnPercent)
-        return false;
-    if (rowSpan * colSpan * 100 > rows * a.width * kOverlayAreaPercent)
+    const int maxRows = qMax(rows * kOverlayRowPercent / 100, kOverlayMaxRows);
+    const int maxColumns = a.width * kOverlayColumnPercent / 100;
+    const int maxPixels = qMax(rows * a.width * kOverlayAreaPercent / 100,
+                               kOverlayMaxPixels);
+    if (changedRows > maxRows || changedColumns > maxColumns || changedPixels > maxPixels)
         return false;
 
     int outside = 0;
     int aligned = 0;
     for (int y = 0; y < rows; ++y) {
-        if (y >= minY && y <= maxY)
+        if (rowChanged[std::size_t(y)])
             continue;
         ++outside;
         double rowError = 0.0;
@@ -433,6 +444,109 @@ bool hasLocalChange(const Profile& a, const Profile& b, int aStart, int bStart, 
     }
 
     return outside > 0 && aligned * 100 >= outside * kUnchangedRowPercent;
+}
+
+// 页面整体在滚动，但某块小区域在同坐标保持不变，通常是持续显示的提示窗/悬停浮层。
+bool detectStaticOverlay(const Profile& previous, const Profile& current)
+{
+    if (previous.height != current.height || previous.width != current.width
+        || previous.height == 0) {
+        return false;
+    }
+
+    const int height = previous.height;
+    const int width = previous.width;
+    std::vector<char> same(std::size_t(height) * std::size_t(width), 0);
+    const int tilesX = (width + kOverlayTileSize - 1) / kOverlayTileSize;
+    const int tilesY = (height + kOverlayTileSize - 1) / kOverlayTileSize;
+    std::vector<int> tileSame(std::size_t(tilesX) * std::size_t(tilesY), 0);
+    int samePixels = 0;
+
+    for (int y = 0; y < height; ++y) {
+        const uchar* lineA = previous.image.constScanLine(y);
+        const uchar* lineB = current.image.constScanLine(y);
+        for (int x = 0; x < width; ++x) {
+            if (std::fabs(int(lineA[x]) - int(lineB[x])) > kStaticPixelDifference)
+                continue;
+            same[std::size_t(y) * std::size_t(width) + std::size_t(x)] = 1;
+            ++samePixels;
+            ++tileSame[std::size_t(y / kOverlayTileSize) * std::size_t(tilesX)
+                       + std::size_t(x / kOverlayTileSize)];
+        }
+    }
+
+    if (samePixels < kMinimumOverlayPixels)
+        return false;
+
+    int minTileX = tilesX;
+    int maxTileX = -1;
+    int minTileY = tilesY;
+    int maxTileY = -1;
+    int denseTiles = 0;
+    for (int ty = 0; ty < tilesY; ++ty) {
+        for (int tx = 0; tx < tilesX; ++tx) {
+            const int tileHeight = std::min(kOverlayTileSize, height - ty * kOverlayTileSize);
+            const int tileWidth = std::min(kOverlayTileSize, width - tx * kOverlayTileSize);
+            const int tilePixels = tileHeight * tileWidth;
+            const int count = tileSame[std::size_t(ty) * std::size_t(tilesX)
+                                       + std::size_t(tx)];
+            if (count * 100 < tilePixels * kOverlayTileDensityPercent)
+                continue;
+            ++denseTiles;
+            minTileX = std::min(minTileX, tx);
+            maxTileX = std::max(maxTileX, tx);
+            minTileY = std::min(minTileY, ty);
+            maxTileY = std::max(maxTileY, ty);
+        }
+    }
+    if (denseTiles < kMinimumDenseTiles || maxTileX < 0 || maxTileY < 0)
+        return false;
+
+    const int minX = minTileX * kOverlayTileSize;
+    const int maxX = std::min(width - 1, maxTileX * kOverlayTileSize + kOverlayTileSize - 1);
+    const int minY = minTileY * kOverlayTileSize;
+    const int maxY = std::min(height - 1, maxTileY * kOverlayTileSize + kOverlayTileSize - 1);
+
+    const int rowSpan = maxY - minY + 1;
+    const int columnSpan = maxX - minX + 1;
+    int sameInside = 0;
+    for (int y = minY; y <= maxY; ++y) {
+        for (int x = minX; x <= maxX; ++x) {
+            if (same[std::size_t(y) * std::size_t(width) + std::size_t(x)])
+                ++sameInside;
+        }
+    }
+    const int maxRows = qMax(height * kOverlayRowPercent / 100, kOverlayMaxRows);
+    const int maxPixels = qMax(height * width * kOverlayAreaPercent / 100,
+                               kOverlayMaxPixels);
+    if (rowSpan < kMinimumStaticRows || rowSpan > maxRows
+        || columnSpan * 100 > width * kOverlayColumnPercent
+        || sameInside > maxPixels) {
+        return false;
+    }
+    if (minY < kMinOverlapRows || maxY >= height - kMinOverlapRows)
+        return false;
+
+    // 框内应是同一块浮层：大部分像素同坐标不变
+    if (sameInside * 100 < rowSpan * columnSpan * 50)
+        return false;
+
+    // 框外应是真实滚动：多数行只有少量像素保持不变
+    int changedRows = 0;
+    int outsideRows = 0;
+    for (int y = 0; y < height; ++y) {
+        if (y >= minY && y <= maxY)
+            continue;
+        ++outsideRows;
+        int changed = 0;
+        for (int x = 0; x < width; ++x) {
+            if (!same[std::size_t(y) * std::size_t(width) + std::size_t(x)])
+                ++changed;
+        }
+        if (changed * 100 > width * kRowChangedPixelPercent)
+            ++changedRows;
+    }
+    return outsideRows > 0 && changedRows * 100 >= outsideRows * kChangedRowMinPercent;
 }
 
 struct CoarseResult {
@@ -656,7 +770,12 @@ bool isTransientOverlay(const QImage& previous, const QImage& current)
     return isTransientOverlay(buildProfile(previous), buildProfile(current));
 }
 
-bool hasOverlayArtifactAtOverlap(const Profile& tail, const Profile& frame, int overlap)
+bool hasStaticOverlay(const Profile& previous, const Profile& current)
+{
+    return detectStaticOverlay(previous, current);
+}
+
+bool hasOverlayArtifact(const Profile& tail, const Profile& frame, int overlap)
 {
     if (overlap <= 0 || tail.height != frame.height || overlap > tail.height)
         return false;

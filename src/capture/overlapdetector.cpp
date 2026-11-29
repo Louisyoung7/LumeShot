@@ -28,7 +28,13 @@ bool HeuristicDetector::isTransientOverlay(const stitch::Profile& previous,
 bool HeuristicDetector::hasOverlayArtifact(const stitch::Profile& tail,
                                            const stitch::Profile& frame, int overlap)
 {
-    return stitch::hasOverlayArtifactAtOverlap(tail, frame, overlap);
+    return stitch::hasOverlayArtifact(tail, frame, overlap);
+}
+
+bool HeuristicDetector::hasStaticOverlay(const stitch::Profile& previous,
+                                         const stitch::Profile& current)
+{
+    return stitch::hasStaticOverlay(previous, current);
 }
 
 bool HeuristicDetector::hasReliableTexture(const stitch::Profile& frame)
