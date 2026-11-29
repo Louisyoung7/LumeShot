@@ -13,7 +13,7 @@ constexpr int kPreviewWidth = 140;   // 预览区尺寸
 constexpr int kPreviewHeight = 260;
 } // namespace
 
-// 直接按缓冲中的有效源矩形绘制，避免每次预览都复制并缩放整张缩略图
+// 固定比例、底部跟随的预览：只显示最近一屏缩略图，新内容从底部推进、旧内容上移
 class SidebarThumbnailLabel : public QLabel {
 public:
     explicit SidebarThumbnailLabel(QWidget* parent = nullptr)
@@ -41,12 +41,10 @@ protected:
         if (rows <= 0)
             return;
 
-        const QRect source(0, 0, m_image.width(), rows);
-        QSize size = source.size();
-        size.scale(rect().size(), Qt::KeepAspectRatio);
-        const QRect target(QPoint((width() - size.width()) / 2,
-                                  (height() - size.height()) / 2),
-                           size);
+        // 不做整体缩放：始终按 1:1 显示缓冲尾部最近的一屏，视觉上平滑向上滚动
+        const int visibleRows = qMin(rows, height());
+        const QRect source(0, rows - visibleRows, m_image.width(), visibleRows);
+        const QRect target(0, height() - visibleRows, width(), visibleRows);
         painter.drawImage(target, m_image, source);
     }
 

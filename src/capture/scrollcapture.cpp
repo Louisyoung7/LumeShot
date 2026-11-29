@@ -7,6 +7,7 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFuture>
 #include <QPainter>
@@ -133,13 +134,19 @@ void ScrollCapture::captureFrame()
     if (!m_running || m_busy || m_composing || m_pendingFinish || m_pendingCancel)
         return;
 
+    const bool timing = !qEnvironmentVariableIsEmpty("LUMESHOT_SCROLL_TIMING");
+    QElapsedTimer guiTimer;
+    if (timing)
+        guiTimer.start();
+
     // 抓屏必须在 GUI 线程；描述子生成和重叠判定交给后台线程
     QImage frame = ScreenCapture::grabRegion(m_region).toImage();
+    if (timing)
+        qInfo().noquote() << "[scroll-timing] grab" << guiTimer.nsecsElapsed() / 1e6 << "ms";
     if (frame.isNull()) {
         scheduleNext();
         return;
     }
-    frame = frame.convertToFormat(QImage::Format_RGB32);
     if (!m_debugDir.isEmpty())
         dumpFrame(frame);
 
@@ -150,8 +157,14 @@ void ScrollCapture::captureFrame()
     QImage workerFrame = frame;
 
     const QFuture<FrameProcessResult> future = QtConcurrent::run(
-        [session, workerFrame, frameSize]() mutable {
+        [session, workerFrame, frameSize, timing]() mutable {
+            QElapsedTimer workerTimer;
+            if (timing)
+                workerTimer.start();
             const ScrollSession::Result result = session.addFrame(workerFrame);
+            if (timing)
+                qInfo().noquote() << "[scroll-timing] process"
+                                  << workerTimer.nsecsElapsed() / 1e6 << "ms";
             FrameProcessResult payload;
             payload.session = std::move(session);
             payload.result = result;
@@ -166,9 +179,17 @@ void ScrollCapture::onFrameProcessed()
     if (!m_frameWatcher.future().isValid())
         return;
 
+    const bool timing = !qEnvironmentVariableIsEmpty("LUMESHOT_SCROLL_TIMING");
+    QElapsedTimer resultTimer;
+    if (timing)
+        resultTimer.start();
+
     FrameProcessResult payload = m_frameWatcher.result();
     m_session = std::move(payload.session);
     m_busy = false;
+    if (timing)
+        qInfo().noquote() << "[scroll-timing] result-copy" << resultTimer.nsecsElapsed() / 1e6
+                          << "ms";
 
     if (m_pendingCancel) {
         m_pendingCancel = false;
@@ -193,11 +214,20 @@ void ScrollCapture::onFrameProcessed()
         qInfo().noquote() << "scroll" << line;
     }
     if (result.outcome == ScrollSession::Outcome::Appended) {
+        QElapsedTimer thumbnailTimer;
+        if (timing)
+            thumbnailTimer.start();
         appendThumbnail(result.piece);
+        if (timing)
+            qInfo().noquote() << "[scroll-timing] thumbnail"
+                              << thumbnailTimer.nsecsElapsed() / 1e6 << "ms";
         emit previewChanged(m_thumbnailBuffer, m_thumbnailRows,
                             qRound(m_session.totalHeight() / m_session.devicePixelRatio()));
     }
 
+    if (timing)
+        qInfo().noquote() << "[scroll-timing] callback" << resultTimer.nsecsElapsed() / 1e6
+                          << "ms";
     if (m_pendingFinish) {
         m_pendingFinish = false;
         startComposition();
