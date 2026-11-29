@@ -30,7 +30,8 @@ LongCapturePreview::LongCapturePreview(const QImage& image, const QRect& availab
     : QWidget(parent)
     , m_image(image)
 {
-    setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool);
+    setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool
+                   | Qt::X11BypassWindowManagerHint);
     setAttribute(Qt::WA_DeleteOnClose);
     setAttribute(Qt::WA_TranslucentBackground);
     setFocusPolicy(Qt::StrongFocus);
@@ -208,8 +209,8 @@ void LongCapturePreview::wheelEvent(QWheelEvent* event)
 void LongCapturePreview::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
-    activateWindow();
-    setFocus(Qt::ActiveWindowFocusReason);
+    // bypass WM 后不主动抢焦点，避免窗口管理器重新决定放置位置
+    setFocus(Qt::OtherFocusReason);
 }
 
 QRect LongCapturePreview::imageRect() const

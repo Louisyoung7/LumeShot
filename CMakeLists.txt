@@ -25,7 +25,7 @@ if(NOT Qt6_FOUND AND EXISTS "$ENV{HOME}/Qt")
     endif()
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Gui Network)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Gui Network Concurrent)
 find_package(X11 REQUIRED)
 
 # 源文件按模块分组，目录即模块边界：
@@ -105,6 +105,7 @@ target_link_libraries(lumeshot PRIVATE
     Qt6::Widgets
     Qt6::Gui
     Qt6::Network
+    Qt6::Concurrent
     X11::X11
     ${X11_Xi_LIB}
 )

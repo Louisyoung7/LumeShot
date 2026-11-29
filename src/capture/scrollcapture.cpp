@@ -2,12 +2,17 @@
 
 #include "capture/screencapture.h"
 
+#include <QtConcurrent/QtConcurrentRun>
+
 #include <QDateTime>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
+#include <QFuture>
 #include <QPainter>
 #include <QTimer>
+
+#include <utility>
 
 namespace {
 constexpr int kCaptureIntervalMs = 200; // 抓帧间隔
@@ -37,17 +42,44 @@ ScrollCapture::ScrollCapture(QObject* parent)
 {
     m_timer->setSingleShot(true);
     connect(m_timer, &QTimer::timeout, this, &ScrollCapture::captureFrame);
+    connect(&m_frameWatcher, &QFutureWatcher<FrameProcessResult>::finished,
+            this, &ScrollCapture::onFrameProcessed);
+    connect(&m_composeWatcher, &QFutureWatcher<QImage>::finished,
+            this, &ScrollCapture::onCompositionDone);
+}
+
+ScrollCapture::~ScrollCapture()
+{
+    m_timer->stop();
+    m_running = false;
+
+    // 析构期间断开回调，避免后台结果触发信号访问已释放的成员
+    QObject::disconnect(&m_frameWatcher, nullptr, this, nullptr);
+    QObject::disconnect(&m_composeWatcher, nullptr, this, nullptr);
+    if (m_frameWatcher.isRunning())
+        m_frameWatcher.waitForFinished();
+    if (m_composeWatcher.isRunning())
+        m_composeWatcher.waitForFinished();
+}
+
+void ScrollCapture::resetState()
+{
+    m_session.reset();
+    m_thumbnailBuffer = QImage();
+    m_thumbnailRows = 0;
+    m_busy = false;
+    m_composing = false;
+    m_pendingFinish = false;
+    m_pendingCancel = false;
 }
 
 void ScrollCapture::start(const QRect& region, int firstDelayMs)
 {
-    if (m_running)
+    if (m_running || m_frameWatcher.isRunning() || m_composeWatcher.isRunning())
         return;
 
     m_region = region;
-    m_session.reset();
-    m_thumbnailBuffer = QImage();
-    m_thumbnailRows = 0;
+    resetState();
     m_debugIndex = 0;
     openDebugDump();
     m_running = true;
@@ -56,24 +88,24 @@ void ScrollCapture::start(const QRect& region, int firstDelayMs)
 
 void ScrollCapture::finish()
 {
-    if (!m_running)
+    if (!m_running || m_pendingCancel || m_composing)
         return;
 
-    m_running = false;
     m_timer->stop();
-
-    if (m_session.isEmpty()) {
-        closeDebugDump(QImage(), QStringLiteral("empty"));
-        emit canceled();
+    if (m_busy || m_composing) {
+        m_pendingFinish = true;
         return;
     }
+    startComposition();
+}
 
-    const QImage result = m_session.compose();
-    closeDebugDump(result, QStringLiteral("finished"));
-    m_session.reset();
-    m_thumbnailBuffer = QImage();
-    m_thumbnailRows = 0;
-    emit finished(result);
+void ScrollCapture::cancelNow()
+{
+    m_running = false;
+    m_timer->stop();
+    closeDebugDump(QImage(), QStringLiteral("canceled"));
+    resetState();
+    emit canceled();
 }
 
 void ScrollCapture::cancel()
@@ -81,44 +113,81 @@ void ScrollCapture::cancel()
     if (!m_running)
         return;
 
-    m_running = false;
     m_timer->stop();
-    closeDebugDump(QImage(), QStringLiteral("canceled"));
-    m_session.reset();
-    m_thumbnailBuffer = QImage();
-    m_thumbnailRows = 0;
-    emit canceled();
+    if (m_busy || m_composing) {
+        m_pendingCancel = true;
+        m_pendingFinish = false;
+        return;
+    }
+    cancelNow();
 }
 
 void ScrollCapture::scheduleNext()
 {
-    if (m_running)
+    if (m_running && !m_busy && !m_composing && !m_pendingFinish && !m_pendingCancel)
         m_timer->start(kCaptureIntervalMs);
 }
 
 void ScrollCapture::captureFrame()
 {
-    if (!m_running)
+    if (!m_running || m_busy || m_composing || m_pendingFinish || m_pendingCancel)
         return;
 
+    // 抓屏必须在 GUI 线程；描述子生成和重叠判定交给后台线程
     QImage frame = ScreenCapture::grabRegion(m_region).toImage();
     if (frame.isNull()) {
         scheduleNext();
         return;
     }
     frame = frame.convertToFormat(QImage::Format_RGB32);
-
-    const ScrollSession::Result result = m_session.addFrame(frame);
-    if (!m_debugDir.isEmpty()) {
+    if (!m_debugDir.isEmpty())
         dumpFrame(frame);
+
+    m_busy = true;
+    m_timer->stop();
+    const QSize frameSize = frame.size();
+    ScrollSession session = m_session;
+    QImage workerFrame = frame;
+
+    const QFuture<FrameProcessResult> future = QtConcurrent::run(
+        [session, workerFrame, frameSize]() mutable {
+            const ScrollSession::Result result = session.addFrame(workerFrame);
+            FrameProcessResult payload;
+            payload.session = std::move(session);
+            payload.result = result;
+            payload.frameSize = frameSize;
+            return payload;
+        });
+    m_frameWatcher.setFuture(future);
+}
+
+void ScrollCapture::onFrameProcessed()
+{
+    if (!m_frameWatcher.future().isValid())
+        return;
+
+    FrameProcessResult payload = m_frameWatcher.result();
+    m_session = std::move(payload.session);
+    m_busy = false;
+
+    if (m_pendingCancel) {
+        m_pendingCancel = false;
+        cancelNow();
+        return;
+    }
+    if (!m_running)
+        return;
+
+    const ScrollSession::Result& result = payload.result;
+    if (!m_debugDir.isEmpty()) {
         const QString line =
             QStringLiteral("frame=%1 outcome=%2 overlap=%3 misses=%4 size=%5x%6 total=%7")
                 .arg(m_debugIndex)
                 .arg(QLatin1String(outcomeName(result.outcome)))
                 .arg(result.overlap)
                 .arg(m_session.consecutiveMisses())
-                .arg(frame.width())
-                .arg(frame.height())
+                .arg(payload.frameSize.width())
+                .arg(payload.frameSize.height())
                 .arg(m_session.totalHeight());
         writeDebugLine(line);
         qInfo().noquote() << "scroll" << line;
@@ -128,7 +197,55 @@ void ScrollCapture::captureFrame()
         emit previewChanged(m_thumbnailBuffer, m_thumbnailRows,
                             qRound(m_session.totalHeight() / m_session.devicePixelRatio()));
     }
+
+    if (m_pendingFinish) {
+        m_pendingFinish = false;
+        startComposition();
+        return;
+    }
     scheduleNext();
+}
+
+void ScrollCapture::startComposition()
+{
+    m_timer->stop();
+    if (m_session.isEmpty()) {
+        m_running = false;
+        closeDebugDump(QImage(), QStringLiteral("empty"));
+        resetState();
+        emit canceled();
+        return;
+    }
+
+    m_composing = true;
+    ScrollSession session = m_session;
+    const QFuture<QImage> future = QtConcurrent::run([session]() mutable {
+        return session.compose();
+    });
+    m_composeWatcher.setFuture(future);
+}
+
+void ScrollCapture::onCompositionDone()
+{
+    if (!m_composeWatcher.future().isValid())
+        return;
+
+    const QImage result = m_composeWatcher.result();
+    const bool wasCanceled = m_pendingCancel;
+    m_composing = false;
+    m_running = false;
+    m_pendingCancel = false;
+
+    if (wasCanceled) {
+        closeDebugDump(QImage(), QStringLiteral("canceled"));
+        resetState();
+        emit canceled();
+        return;
+    }
+
+    closeDebugDump(result, QStringLiteral("finished"));
+    resetState();
+    emit finished(result);
 }
 
 // 缩略图写入带容量的缓冲，追加时只画新增片段，不重建已累计部分

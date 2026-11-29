@@ -168,6 +168,23 @@ inline QImage withAnimation(const QImage& source, int phase, int startRow = 100,
     return result;
 }
 
+// 悬停提示：小面积高对比度气泡，模拟鼠标悬停时弹出的说明窗口
+inline QImage withTooltip(const QImage& source, int x, int y, int width, int height)
+{
+    QImage result = source;
+    for (int row = y; row < y + height && row < result.height(); ++row) {
+        QRgb* line = reinterpret_cast<QRgb*>(result.scanLine(row));
+        for (int column = x; column < x + width && column < result.width(); ++column) {
+            const bool border = row == y || row == y + height - 1
+                                || column == x || column == x + width - 1;
+            const bool text = !border && (row - y) % 6 == 2 && (column - x) % 9 < 6;
+            line[column] = border ? qRgb(60, 60, 70)
+                                  : (text ? qRgb(30, 30, 40) : qRgb(255, 246, 190));
+        }
+    }
+    return result;
+}
+
 // 底部若干行填充为背景色，模拟页面到底后回弹露出的空白
 inline QImage withBlankBottom(const QImage& source, int rows,
                               QRgb color = qRgb(252, 252, 252))

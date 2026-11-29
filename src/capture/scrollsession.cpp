@@ -17,6 +17,7 @@ void ScrollSession::reset()
     m_pieces.clear();
     m_totalHeight = 0;
     m_misses = 0;
+    m_overlaySkips = 0;
     m_devicePixelRatio = 1.0;
 }
 
@@ -43,21 +44,42 @@ ScrollSession::Result ScrollSession::addFrame(const QImage& frame)
 
     const stitch::Profile frameProfile = stitch::makeProfile(normalized);
 
+    // 悬停提示等局部浮层：只跳过该帧，并保持上一干净帧作为比较基线
+    if (!m_previousProfile.rows.empty()
+        && m_overlaySkips < kMaxOverlaySkips
+        && stitch::isTransientOverlay(m_previousProfile, frameProfile)) {
+        ++m_overlaySkips;
+        m_misses = 0;
+        return {Outcome::NoScroll, {}, -1};
+    }
+
     // 当前帧与上一帧基本一致时，认为用户没有滚动。
     // 这样可以忽略光标闪烁和小面积动画，避免静止画面被反复追加。
     if (!m_previousProfile.rows.empty()
         && stitch::framesMostlySame(m_previousProfile, frameProfile)) {
+        m_overlaySkips = 0;
         m_previousProfile = frameProfile;
         m_misses = 0;
         return {Outcome::NoScroll, {}, -1};
     }
-    m_previousProfile = frameProfile;
 
     const int overlap = stitch::detectOverlap(m_tailProfile, frameProfile);
     if (overlap < 0) {
+        m_overlaySkips = 0;
         m_misses = 0;
         return {Outcome::NoScroll, {}, -1};
     }
+
+    // 滚动帧上叠着浮层时，重叠区只有一小块额外变化，等下一干净帧再拼接
+    if (m_overlaySkips < kMaxOverlaySkips
+        && stitch::hasOverlayArtifactAtOverlap(m_tailProfile, frameProfile, overlap)) {
+        ++m_overlaySkips;
+        m_misses = 0;
+        return {Outcome::NoScroll, {}, -1};
+    }
+
+    m_overlaySkips = 0;
+    m_previousProfile = frameProfile;
     if (overlap == 0) {
         ++m_misses;
 
@@ -67,8 +89,10 @@ ScrollSession::Result ScrollSession::addFrame(const QImage& frame)
             return {Outcome::NoMatch, {}};
 
         const Result result = appendWholeFrame(normalized);
-        if (result.outcome == Outcome::Appended)
+        if (result.outcome == Outcome::Appended) {
             m_misses = 0;
+            m_overlaySkips = 0;
+        }
         return result;
     }
 

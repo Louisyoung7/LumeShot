@@ -38,6 +38,7 @@ public:
 
 private:
     static constexpr int kMaxConsecutiveMisses = 3;
+    static constexpr int kMaxOverlaySkips = 3; // 连续跳过浮层帧的上限，避免永久停滞
 
     void updateTail(const QImage& frame, int overlap);
     Result appendWholeFrame(const QImage& frame);
@@ -49,5 +50,6 @@ private:
     QVector<QImage> m_pieces;      // 每帧新增的行
     int m_totalHeight = 0;    // 物理像素
     int m_misses = 0;         // 连续匹配失败的帧数
+    int m_overlaySkips = 0;   // 连续跳过的浮层帧数
     qreal m_devicePixelRatio = 1.0;
 };

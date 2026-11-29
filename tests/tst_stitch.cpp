@@ -17,6 +17,8 @@ private slots:
     void detectsFastScroll();
     void identicalFrameReportsNoScroll();
     void staticFrameWithAnimationReportsNoScroll();
+    void tooltipIsTransientOverlay();
+    void tooltipOnScrollFrameIsArtifact();
     void unrelatedFrameReportsNoMatch();
     void overlapBelowMinimumIsRejected();
     void toleratesBrightnessShift();
@@ -67,6 +69,24 @@ void TestStitch::staticFrameWithAnimationReportsNoScroll()
     const QImage frame = withAnimation(pageFrame(0), 1);
 
     QCOMPARE(stitch::detectOverlap(tail, frame), -1);
+}
+
+void TestStitch::tooltipIsTransientOverlay()
+{
+    const QImage plain = pageFrame(0);
+    const QImage tooltip = withTooltip(plain, 120, 80, 70, 24);
+
+    QVERIFY(stitch::isTransientOverlay(plain, tooltip));
+    QCOMPARE(stitch::detectOverlap(plain, tooltip), -1);
+}
+
+void TestStitch::tooltipOnScrollFrameIsArtifact()
+{
+    const QImage tail = pageFrame(0);
+    const QImage frame = withTooltip(pageFrame(40), 120, 80, 70, 24);
+
+    QVERIFY(stitch::hasOverlayArtifactAtOverlap(stitch::makeProfile(tail),
+                                                stitch::makeProfile(frame), 260));
 }
 
 void TestStitch::unrelatedFrameReportsNoMatch()

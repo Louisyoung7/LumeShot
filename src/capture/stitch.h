@@ -55,6 +55,13 @@ bool hasReliableTexture(const Profile& profile);
 bool framesMostlySame(const QImage& previous, const QImage& current);
 bool framesMostlySame(const Profile& previous, const Profile& current);
 
+// 两帧是否只是局部浮层变化（鼠标悬停提示、气泡等），其余区域保持 1:1 对齐。
+bool isTransientOverlay(const QImage& previous, const QImage& current);
+bool isTransientOverlay(const Profile& previous, const Profile& current);
+
+// 在已知重叠行数下，tail 与当前帧的重叠区是否只是多了局部浮层。
+bool hasOverlayArtifactAtOverlap(const Profile& tail, const Profile& frame, int overlap);
+
 // 一段画面是否含有实际内容。整条纵向几乎不变（纯背景或纯色条）时返回 false，
 // 用于识别页面到底后回弹露出的背景，避免反复追加空白条。
 bool hasVisibleContent(const QImage& strip);

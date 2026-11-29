@@ -40,7 +40,8 @@ PinWindow::PinWindow(const QPixmap& pixmap, qreal initialScale, QWidget* parent)
     , m_scale(qBound(m_minScale, initialScale, m_maxScale))
 {
     m_maxScale = qMax(m_maxScale, m_scale);
-    setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool);
+    setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool
+                   | Qt::X11BypassWindowManagerHint);
     setAttribute(Qt::WA_DeleteOnClose);
     setToolTip(QStringLiteral("拖动可移动，滚轮缩放，双击或右键可关闭钉图"));
     setCursor(Qt::OpenHandCursor);

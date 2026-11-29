@@ -20,6 +20,7 @@ private slots:
     void ignoresEmptyFrame();
     void discardsBadFrameAndRecovers();
     void ignoresStaticFrameWithAnimation();
+    void skipsTransientTooltip();
     void scrollsLongSequence();
     void reanchorsAfterRepeatedMisses();
     void doesNotReanchorOnLowTexture();
@@ -156,6 +157,26 @@ void TestScrollSession::ignoresStaticFrameWithAnimation()
         QCOMPARE(result.outcome, ScrollSession::Outcome::NoScroll);
     }
     QCOMPARE(session.totalHeight(), kFrameHeight);
+}
+
+void TestScrollSession::skipsTransientTooltip()
+{
+    ScrollSession session;
+    session.addFrame(pageFrame(0));
+
+    // 静止时出现悬停提示：跳过，且不能用带浮层的帧污染比较基线
+    const QImage tooltip = withTooltip(pageFrame(0), 120, 80, 70, 24);
+    QCOMPARE(session.addFrame(tooltip).outcome, ScrollSession::Outcome::NoScroll);
+    QCOMPARE(session.addFrame(pageFrame(0)).outcome, ScrollSession::Outcome::NoScroll);
+    QCOMPARE(session.totalHeight(), kFrameHeight);
+
+    // 滚动帧上仍挂着提示：同样跳过，等干净帧再拼接
+    const QImage scrollingTooltip = withTooltip(pageFrame(40), 120, 80, 70, 24);
+    QCOMPARE(session.addFrame(scrollingTooltip).outcome, ScrollSession::Outcome::NoScroll);
+
+    const ScrollSession::Result clean = session.addFrame(pageFrame(80));
+    QCOMPARE(clean.outcome, ScrollSession::Outcome::Appended);
+    QCOMPARE(session.totalHeight(), kFrameHeight + 80);
 }
 
 void TestScrollSession::scrollsLongSequence()

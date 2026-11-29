@@ -28,6 +28,14 @@ constexpr int kTopCandidatesPerColumn = 5;  // 每栏保留的粗筛候选数
 constexpr int kCandidateExpand = 2;         // 候选向两侧扩展的行数
 constexpr double kContentRowDifference = 4.0; // 与首行差异超过该值视为有内容
 
+// 悬停浮层：小面积、局部、框外区域保持对齐
+constexpr int kOverlayPixelDifference = 12;  // 单像素灰阶差，超过噪声容差
+constexpr int kOverlayRowPercent = 20;       // 变化行跨度上限
+constexpr int kOverlayColumnPercent = 50;    // 变化列跨度上限
+constexpr int kOverlayAreaPercent = 8;       // 变化框面积上限
+constexpr int kUnchangedRowPercent = 90;     // 框外必须保持一致的行比例
+constexpr int kMinimumOverlayPixels = 4;     // 至少几个像素才算浮层
+
 // 把画面缩成窄条，每行每栏提取三个特征
 Profile buildProfile(const QImage& source)
 {
@@ -342,6 +350,91 @@ bool mostlySame(const Profile& a, const Profile& b)
     return sameRows * 100 >= a.height * kSameRowPercent;
 }
 
+// 指定行区间内是否只是多了一块紧凑浮层：先按栏抵消整体亮度变化，
+// 再要求变化区域足够小，且框外绝大多数行与另一帧 1:1 对齐。
+bool hasLocalChange(const Profile& a, const Profile& b, int aStart, int bStart, int rows)
+{
+    if (rows <= 0 || a.width != b.width || a.width < 3 || a.height == 0
+        || aStart < 0 || bStart < 0 || aStart + rows > a.height || bStart + rows > b.height) {
+        return false;
+    }
+
+    double meanBase[kColumnCount] = {};
+    double weightedBase[kColumnCount] = {};
+    for (int c = 0; c < kColumnCount; ++c) {
+        for (int y = 0; y < rows; ++y) {
+            const RowFeature& fa = a.feature(aStart + y, c);
+            const RowFeature& fb = b.feature(bStart + y, c);
+            meanBase[c] += fa.mean - fb.mean;
+            weightedBase[c] += fa.weighted - fb.weighted;
+        }
+        meanBase[c] /= rows;
+        weightedBase[c] /= rows;
+    }
+
+    int minX = a.width;
+    int maxX = -1;
+    int minY = rows;
+    int maxY = -1;
+    int changedPixels = 0;
+
+    for (int y = 0; y < rows; ++y) {
+        const uchar* lineA = a.image.constScanLine(aStart + y);
+        const uchar* lineB = b.image.constScanLine(bStart + y);
+        for (int c = 0; c < kColumnCount; ++c) {
+            int x0 = a.margin + c * a.columnWidth;
+            int x1 = std::min(a.width, x0 + a.columnWidth);
+            if (x1 <= x0) {
+                x0 = 0;
+                x1 = a.width;
+            }
+            for (int x = x0; x < x1; ++x) {
+                const double diff =
+                    std::fabs((double(lineA[x]) - double(lineB[x])) - meanBase[c]);
+                if (diff < kOverlayPixelDifference)
+                    continue;
+                ++changedPixels;
+                minX = std::min(minX, x);
+                maxX = std::max(maxX, x);
+                minY = std::min(minY, y);
+                maxY = std::max(maxY, y);
+            }
+        }
+    }
+
+    if (changedPixels < kMinimumOverlayPixels || maxX < 0)
+        return false;
+
+    const int rowSpan = maxY - minY + 1;
+    const int colSpan = maxX - minX + 1;
+    if (rowSpan * 100 > rows * kOverlayRowPercent)
+        return false;
+    if (colSpan * 100 > a.width * kOverlayColumnPercent)
+        return false;
+    if (rowSpan * colSpan * 100 > rows * a.width * kOverlayAreaPercent)
+        return false;
+
+    int outside = 0;
+    int aligned = 0;
+    for (int y = 0; y < rows; ++y) {
+        if (y >= minY && y <= maxY)
+            continue;
+        ++outside;
+        double rowError = 0.0;
+        for (int c = 0; c < kColumnCount; ++c) {
+            const RowFeature& fa = a.feature(aStart + y, c);
+            const RowFeature& fb = b.feature(bStart + y, c);
+            rowError += std::fabs((fa.mean - fb.mean) - meanBase[c]);
+            rowError += std::fabs((fa.weighted - fb.weighted) - weightedBase[c]);
+        }
+        rowError /= kColumnCount * 2;
+        if (rowError < kSameRowDifference)
+            ++aligned;
+    }
+
+    return outside > 0 && aligned * 100 >= outside * kUnchangedRowPercent;
+}
+
 struct CoarseResult {
     int overlap = 0;
     ColumnScore columns[kColumnCount];
@@ -538,6 +631,31 @@ bool framesMostlySame(const QImage& previous, const QImage& current)
         return false;
 
     return framesMostlySame(buildProfile(previous), buildProfile(current));
+}
+
+bool isTransientOverlay(const Profile& previous, const Profile& current)
+{
+    if (previous.height != current.height || previous.width != current.width
+        || previous.height == 0) {
+        return false;
+    }
+    return hasLocalChange(previous, current, 0, 0, previous.height);
+}
+
+bool isTransientOverlay(const QImage& previous, const QImage& current)
+{
+    if (previous.isNull() || current.isNull() || previous.size() != current.size())
+        return false;
+
+    return isTransientOverlay(buildProfile(previous), buildProfile(current));
+}
+
+bool hasOverlayArtifactAtOverlap(const Profile& tail, const Profile& frame, int overlap)
+{
+    if (overlap <= 0 || tail.height != frame.height || overlap > tail.height)
+        return false;
+
+    return hasLocalChange(tail, frame, tail.height - overlap, 0, overlap);
 }
 
 bool hasVisibleContent(const QImage& strip)
