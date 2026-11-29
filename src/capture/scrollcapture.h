@@ -26,8 +26,8 @@ public:
     bool isRunning() const { return m_running; }
 
 signals:
-    // 每次抓到新内容后发出：缩略图 + 已截取的逻辑高度
-    void previewChanged(const QImage& thumbnail, int logicalHeight);
+    // 追加新内容后发出：缩略图缓冲、缓冲中有效行数、已截取的逻辑高度
+    void previewChanged(const QImage& thumbnail, int thumbnailRows, int logicalHeight);
     void finished(const QImage& image);
     void canceled();
 
@@ -46,7 +46,8 @@ private:
     QTimer* m_timer = nullptr;
     QRect m_region;
     ScrollSession m_session;
-    QImage m_thumbnail; // 供侧边栏预览的缩略图，宽度固定
+    QImage m_thumbnailBuffer; // 增量追加的缩略图缓冲，宽度固定
+    int m_thumbnailRows = 0;  // 缓冲中已经使用的行数
     bool m_running = false;
 
     QString m_debugDir;    // 为空表示没有开启导出

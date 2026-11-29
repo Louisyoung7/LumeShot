@@ -46,7 +46,8 @@ void ScrollCapture::start(const QRect& region, int firstDelayMs)
 
     m_region = region;
     m_session.reset();
-    m_thumbnail = QImage();
+    m_thumbnailBuffer = QImage();
+    m_thumbnailRows = 0;
     m_debugIndex = 0;
     openDebugDump();
     m_running = true;
@@ -70,7 +71,8 @@ void ScrollCapture::finish()
     const QImage result = m_session.compose();
     closeDebugDump(result, QStringLiteral("finished"));
     m_session.reset();
-    m_thumbnail = QImage();
+    m_thumbnailBuffer = QImage();
+    m_thumbnailRows = 0;
     emit finished(result);
 }
 
@@ -83,7 +85,8 @@ void ScrollCapture::cancel()
     m_timer->stop();
     closeDebugDump(QImage(), QStringLiteral("canceled"));
     m_session.reset();
-    m_thumbnail = QImage();
+    m_thumbnailBuffer = QImage();
+    m_thumbnailRows = 0;
     emit canceled();
 }
 
@@ -98,8 +101,7 @@ void ScrollCapture::captureFrame()
     if (!m_running)
         return;
 
-    const QPixmap desktop = ScreenCapture::grabDesktop();
-    QImage frame = ScreenCapture::crop(desktop, m_region).toImage();
+    QImage frame = ScreenCapture::grabRegion(m_region).toImage();
     if (frame.isNull()) {
         scheduleNext();
         return;
@@ -121,36 +123,42 @@ void ScrollCapture::captureFrame()
         writeDebugLine(line);
         qInfo().noquote() << "scroll" << line;
     }
-    if (result.outcome == ScrollSession::Outcome::Appended)
+    if (result.outcome == ScrollSession::Outcome::Appended) {
         appendThumbnail(result.piece);
-
-    emit previewChanged(m_thumbnail,
-                        qRound(m_session.totalHeight() / m_session.devicePixelRatio()));
+        emit previewChanged(m_thumbnailBuffer, m_thumbnailRows,
+                            qRound(m_session.totalHeight() / m_session.devicePixelRatio()));
+    }
     scheduleNext();
 }
 
-// 缩略图按固定宽度纵向累加，避免每次更新都重建整张长图
+// 缩略图写入带容量的缓冲，追加时只画新增片段，不重建已累计部分
 void ScrollCapture::appendThumbnail(const QImage& piece)
 {
-    if (piece.isNull() || piece.height() <= 0)
+    if (piece.isNull() || piece.width() <= 0 || piece.height() <= 0)
         return;
 
     const int width = kPreviewWidth;
     const int height = qMax(1, qRound(qreal(piece.height()) * width / piece.width()));
-    const QImage scaled =
-        piece.scaled(width, height, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    const int needed = m_thumbnailRows + height;
 
-    if (m_thumbnail.isNull()) {
-        m_thumbnail = scaled;
-        return;
+    if (m_thumbnailBuffer.width() != width || m_thumbnailBuffer.height() < needed) {
+        const int capacity = qMax(needed, qMax(1, m_thumbnailRows * 2));
+        QImage grown(width, capacity, QImage::Format_RGB32);
+        grown.fill(Qt::black);
+        if (!m_thumbnailBuffer.isNull() && m_thumbnailRows > 0) {
+            QPainter painter(&grown);
+            painter.drawImage(0, 0, m_thumbnailBuffer, 0, 0, width, m_thumbnailRows);
+            painter.end();
+        }
+        m_thumbnailBuffer = grown;
     }
 
-    QImage combined(width, m_thumbnail.height() + scaled.height(), QImage::Format_RGB32);
-    QPainter painter(&combined);
-    painter.drawImage(0, 0, m_thumbnail);
-    painter.drawImage(0, m_thumbnail.height(), scaled);
+    const QImage scaled =
+        piece.scaled(width, height, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    QPainter painter(&m_thumbnailBuffer);
+    painter.drawImage(0, m_thumbnailRows, scaled);
     painter.end();
-    m_thumbnail = combined;
+    m_thumbnailRows = needed;
 }
 
 // 开启方式：LUMESHOT_SCROLL_DEBUG=1（导出到临时目录）或 LUMESHOT_SCROLL_DEBUG=/某个目录。

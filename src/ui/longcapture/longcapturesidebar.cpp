@@ -3,6 +3,7 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QPaintEvent>
 #include <QPainter>
 #include <QPushButton>
 #include <QVBoxLayout>
@@ -11,6 +12,48 @@ namespace {
 constexpr int kPreviewWidth = 140;   // 预览区尺寸
 constexpr int kPreviewHeight = 260;
 } // namespace
+
+// 直接按缓冲中的有效源矩形绘制，避免每次预览都复制并缩放整张缩略图
+class SidebarThumbnailLabel : public QLabel {
+public:
+    explicit SidebarThumbnailLabel(QWidget* parent = nullptr)
+        : QLabel(parent)
+    {
+    }
+
+    void setThumbnail(const QImage& image, int rows)
+    {
+        m_image = image;
+        m_rows = rows;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        Q_UNUSED(event)
+        QPainter painter(this);
+        painter.fillRect(rect(), QColor(0, 0, 0, 90));
+
+        if (m_image.isNull() || m_rows <= 0)
+            return;
+        const int rows = qMin(m_rows, m_image.height());
+        if (rows <= 0)
+            return;
+
+        const QRect source(0, 0, m_image.width(), rows);
+        QSize size = source.size();
+        size.scale(rect().size(), Qt::KeepAspectRatio);
+        const QRect target(QPoint((width() - size.width()) / 2,
+                                  (height() - size.height()) / 2),
+                           size);
+        painter.drawImage(target, m_image, source);
+    }
+
+private:
+    QImage m_image;
+    int m_rows = 0;
+};
 
 LongCaptureSidebar::LongCaptureSidebar(QWidget* parent)
     : QWidget(parent)
@@ -26,10 +69,8 @@ LongCaptureSidebar::LongCaptureSidebar(QWidget* parent)
     layout->setSpacing(8);
     layout->setSizeConstraint(QLayout::SetFixedSize);
 
-    m_preview = new QLabel(this);
+    m_preview = new SidebarThumbnailLabel(this);
     m_preview->setFixedSize(kPreviewWidth, kPreviewHeight);
-    m_preview->setAlignment(Qt::AlignCenter);
-    m_preview->setStyleSheet(QStringLiteral("background: rgba(0, 0, 0, 90);"));
     layout->addWidget(m_preview);
 
     m_sizeLabel = new QLabel(QStringLiteral("已截取 0 px"), this);
@@ -56,13 +97,10 @@ LongCaptureSidebar::LongCaptureSidebar(QWidget* parent)
     connect(cancelButton, &QPushButton::clicked, this, &LongCaptureSidebar::cancelRequested);
 }
 
-void LongCaptureSidebar::setCapture(const QImage& thumbnail, int logicalHeight)
+void LongCaptureSidebar::setCapture(const QImage& thumbnail, int thumbnailRows,
+                                    int logicalHeight)
 {
-    if (!thumbnail.isNull()) {
-        // 整张缩略图等比塞进预览区，随截取长度变长能直观看到截了多少
-        m_preview->setPixmap(QPixmap::fromImage(thumbnail).scaled(
-            kPreviewWidth, kPreviewHeight, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    }
+    m_preview->setThumbnail(thumbnail, thumbnailRows);
     m_sizeLabel->setText(QStringLiteral("已截取 %1 px").arg(logicalHeight));
 }
 

@@ -2,6 +2,8 @@
 // 不依赖计时器、抓屏和界面，便于单元测试。
 #pragma once
 
+#include "capture/stitch.h"
+
 #include <QImage>
 #include <QVector>
 
@@ -41,9 +43,10 @@ private:
     Result appendWholeFrame(const QImage& frame);
 
     int m_maxHeight;
-    QImage m_tail;            // 已拼接结果底部最多一屏的画面
-    QImage m_previousFrame;   // 上一帧原始画面，用于判断是否真的在滚动
-    QVector<QImage> m_pieces; // 每帧新增的行
+    QImage m_tail;                 // 已拼接结果底部最多一屏的画面
+    stitch::Profile m_tailProfile; // m_tail 的描述子
+    stitch::Profile m_previousProfile; // 上一帧描述子，用于判断是否真的在滚动
+    QVector<QImage> m_pieces;      // 每帧新增的行
     int m_totalHeight = 0;    // 物理像素
     int m_misses = 0;         // 连续匹配失败的帧数
     qreal m_devicePixelRatio = 1.0;

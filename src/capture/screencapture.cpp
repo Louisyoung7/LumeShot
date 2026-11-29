@@ -40,6 +40,39 @@ QPixmap ScreenCapture::grabDesktop()
     return desktop;
 }
 
+QPixmap ScreenCapture::grabRegion(const QRect& rect)
+{
+    if (rect.isEmpty())
+        return {};
+
+    // 与 grabDesktop + crop 保持相同的输出 DPR，避免选区跨屏时尺寸语义变化
+    qreal scale = 1.0;
+    for (QScreen* screen : QGuiApplication::screens())
+        scale = qMax(scale, screen->devicePixelRatio());
+
+    QPixmap region(QSize(qRound(rect.width() * scale), qRound(rect.height() * scale)));
+    region.setDevicePixelRatio(scale);
+    region.fill(Qt::black);
+
+    QPainter painter(&region);
+    for (QScreen* screen : QGuiApplication::screens()) {
+        const QRect screenGeometry = screen->geometry();
+        const QRect part = rect.intersected(screenGeometry);
+        if (part.isEmpty())
+            continue;
+
+        // X11 下 grabWindow(0, x, y, ...) 的 x/y 是屏幕局部逻辑坐标
+        const QRect local = part.translated(-screenGeometry.topLeft());
+        const QPixmap shot =
+            screen->grabWindow(0, local.x(), local.y(), local.width(), local.height());
+        if (shot.isNull())
+            continue;
+        painter.drawPixmap(part.topLeft() - rect.topLeft(), shot);
+    }
+    painter.end();
+    return region;
+}
+
 QPixmap ScreenCapture::crop(const QPixmap& desktop, const QRect& rect)
 {
     if (desktop.isNull() || rect.isEmpty())

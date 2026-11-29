@@ -12,7 +12,8 @@ ScrollSession::ScrollSession(int maxHeight)
 void ScrollSession::reset()
 {
     m_tail = QImage();
-    m_previousFrame = QImage();
+    m_tailProfile = stitch::Profile();
+    m_previousProfile = stitch::Profile();
     m_pieces.clear();
     m_totalHeight = 0;
     m_misses = 0;
@@ -30,7 +31,8 @@ ScrollSession::Result ScrollSession::addFrame(const QImage& frame)
     if (m_pieces.isEmpty()) {
         m_devicePixelRatio = frame.devicePixelRatio();
         m_tail = normalized;
-        m_previousFrame = normalized;
+        m_tailProfile = stitch::makeProfile(normalized);
+        m_previousProfile = m_tailProfile;
         m_pieces.append(normalized);
         m_totalHeight = normalized.height();
         return {Outcome::Appended, normalized};
@@ -39,16 +41,19 @@ ScrollSession::Result ScrollSession::addFrame(const QImage& frame)
     if (normalized.size() != m_tail.size())
         return {Outcome::Ignored, {}};
 
+    const stitch::Profile frameProfile = stitch::makeProfile(normalized);
+
     // 当前帧与上一帧基本一致时，认为用户没有滚动。
     // 这样可以忽略光标闪烁和小面积动画，避免静止画面被反复追加。
-    if (!m_previousFrame.isNull() && stitch::framesMostlySame(m_previousFrame, normalized)) {
-        m_previousFrame = normalized;
+    if (!m_previousProfile.rows.empty()
+        && stitch::framesMostlySame(m_previousProfile, frameProfile)) {
+        m_previousProfile = frameProfile;
         m_misses = 0;
         return {Outcome::NoScroll, {}, -1};
     }
-    m_previousFrame = normalized;
+    m_previousProfile = frameProfile;
 
-    const int overlap = stitch::detectOverlap(m_tail, normalized);
+    const int overlap = stitch::detectOverlap(m_tailProfile, frameProfile);
     if (overlap < 0) {
         m_misses = 0;
         return {Outcome::NoScroll, {}, -1};
@@ -58,7 +63,7 @@ ScrollSession::Result ScrollSession::addFrame(const QImage& frame)
 
         // 连续多帧无法重叠时重新锚点，避免滚动过快或短暂异常后彻底停止。
         // 低纹理画面不重新锚点，保留空白压缩的行为。
-        if (m_misses < kMaxConsecutiveMisses || !stitch::hasReliableTexture(normalized))
+        if (m_misses < kMaxConsecutiveMisses || !stitch::hasReliableTexture(frameProfile))
             return {Outcome::NoMatch, {}};
 
         const Result result = appendWholeFrame(normalized);
@@ -82,6 +87,7 @@ ScrollSession::Result ScrollSession::addFrame(const QImage& frame)
     m_pieces.append(piece);
     m_totalHeight += newRows;
     updateTail(normalized, overlap);
+    m_tailProfile = stitch::makeProfile(m_tail);
     return {Outcome::Appended, piece, overlap};
 }
 
@@ -95,6 +101,7 @@ ScrollSession::Result ScrollSession::appendWholeFrame(const QImage& frame)
     m_pieces.append(frame);
     m_totalHeight += frame.height();
     m_tail = frame;
+    m_tailProfile = stitch::makeProfile(frame);
     return {Outcome::Appended, frame, 0};
 }
 

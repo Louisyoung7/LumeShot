@@ -76,9 +76,9 @@ void LongCaptureSession::start(const QRect& region)
     m_scroll = new ScrollCapture(this);
 
     connect(m_scroll, &ScrollCapture::previewChanged, this,
-            [this](const QImage& thumbnail, int logicalHeight) {
+            [this](const QImage& thumbnail, int thumbnailRows, int logicalHeight) {
                 if (m_sidebar)
-                    m_sidebar->setCapture(thumbnail, logicalHeight);
+                    m_sidebar->setCapture(thumbnail, thumbnailRows, logicalHeight);
             });
     connect(m_sidebar, &LongCaptureSidebar::finishRequested, this, &LongCaptureSession::finish);
     connect(m_sidebar, &LongCaptureSidebar::cancelRequested, this, &LongCaptureSession::cancel);
