@@ -33,6 +33,7 @@ private slots:
     void rejectsReverseScroll();
     void rejectsSizeMismatch();
     void detectsBlankStrip();
+    void evaluateOverlapProvidesConfidence();
     void keepsPerformanceBudget();
 };
 
@@ -185,6 +186,21 @@ void TestStitch::detectsBlankStrip()
     QVERIFY(stitch::hasVisibleContent(text));
 
     QVERIFY(!stitch::hasVisibleContent(QImage()));
+}
+
+void TestStitch::evaluateOverlapProvidesConfidence()
+{
+    const stitch::Profile tail = stitch::makeProfile(pageFrame(0));
+    const stitch::Profile frame = stitch::makeProfile(pageFrame(40));
+
+    const stitch::OverlapResult result = stitch::evaluateOverlap(tail, frame);
+    QCOMPARE(result.overlap, 260);
+    QVERIFY(result.confidence > 0.0);
+    QVERIFY(result.confidence <= 1.0);
+
+    const stitch::OverlapResult same = stitch::evaluateOverlap(tail, tail);
+    QCOMPARE(same.overlap, -1);
+    QCOMPARE(same.confidence, 1.0);
 }
 
 void TestStitch::keepsPerformanceBudget()

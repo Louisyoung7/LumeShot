@@ -35,6 +35,14 @@ struct Profile {
 
 Profile makeProfile(const QImage& source);
 
+// 带置信度的重叠判定结果，供策略层按置信度决定后续动作
+struct OverlapResult {
+    int overlap = 0;       // -1 无滚动；0 不可靠；>0 重叠行数
+    double confidence = 0.0; // 0~1，越大越可信
+};
+
+OverlapResult evaluateOverlap(const Profile& tail, const Profile& frame);
+
 // 返回当前帧相对已有内容的重叠行数：
 //   -1 画面没有滚动；
 //    0 没有可靠匹配，应丢弃该帧；

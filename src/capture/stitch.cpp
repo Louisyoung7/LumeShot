@@ -450,25 +450,25 @@ struct CandidateScore {
 namespace stitch {
 
 // 基于已生成的描述子求重叠，避免同一帧重复灰度化和缩放
-int detectOverlap(const Profile& tail, const Profile& frame)
+OverlapResult evaluateOverlap(const Profile& tail, const Profile& frame)
 {
     const Profile& tailProfile = tail;
     const Profile& frameProfile = frame;
     const int height = frame.height;
     if (tail.height != frame.height || height < kMinOverlapRows + 1)
-        return 0;
+        return {};
 
     // 低纹理画面没有足够证据，直接丢弃
     if (!hasTexture(tailProfile))
-        return 0;
+        return {};
 
     if (mostlySame(tailProfile, frameProfile))
-        return -1;
+        return {-1, 1.0};
 
     const int minOverlap = std::max(kMinOverlapRows, height / 20);
     const int maxOverlap = height - 1;
     if (minOverlap > maxOverlap)
-        return 0;
+        return {};
 
     ScoreBuffers buffers;
 
@@ -515,7 +515,7 @@ int detectOverlap(const Profile& tail, const Profile& frame)
     }
 
     if (candidates.empty())
-        return 0;
+        return {};
 
     std::sort(candidates.begin(), candidates.end());
     candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
@@ -580,7 +580,7 @@ int detectOverlap(const Profile& tail, const Profile& frame)
     }
 
     if (bestOverlap == 0)
-        return 0;
+        return {};
 
     // 严格误差真正并列时才取重叠最大的候选，避免在真实页面上误选更大的重叠
     int chosen = bestOverlap;
@@ -589,7 +589,13 @@ int detectOverlap(const Profile& tail, const Profile& frame)
             chosen = score.overlap;
     }
 
-    return chosen;
+    const double confidence = std::clamp(1.0 - bestScore / kColumnValidError, 0.0, 1.0);
+    return {chosen, confidence};
+}
+
+int detectOverlap(const Profile& tail, const Profile& frame)
+{
+    return evaluateOverlap(tail, frame).overlap;
 }
 
 bool hasReliableTexture(const Profile& profile)

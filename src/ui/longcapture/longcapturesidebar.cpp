@@ -1,5 +1,8 @@
 #include "ui/longcapture/longcapturesidebar.h"
 
+#include "ui/longcapture/thumbnailmodel.h"
+#include "ui/longcapture/thumbnailview.h"
+
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -12,46 +15,6 @@ namespace {
 constexpr int kPreviewWidth = 140;   // 预览区尺寸
 constexpr int kPreviewHeight = 260;
 } // namespace
-
-// 固定比例、底部跟随的预览：只显示最近一屏缩略图，新内容从底部推进、旧内容上移
-class SidebarThumbnailLabel : public QLabel {
-public:
-    explicit SidebarThumbnailLabel(QWidget* parent = nullptr)
-        : QLabel(parent)
-    {
-    }
-
-    void setThumbnail(const QImage& image, int rows)
-    {
-        m_image = image;
-        m_rows = rows;
-        update();
-    }
-
-protected:
-    void paintEvent(QPaintEvent* event) override
-    {
-        Q_UNUSED(event)
-        QPainter painter(this);
-        painter.fillRect(rect(), QColor(0, 0, 0, 90));
-
-        if (m_image.isNull() || m_rows <= 0)
-            return;
-        const int rows = qMin(m_rows, m_image.height());
-        if (rows <= 0)
-            return;
-
-        // 不做整体缩放：始终按 1:1 显示缓冲尾部最近的一屏，视觉上平滑向上滚动
-        const int visibleRows = qMin(rows, height());
-        const QRect source(0, rows - visibleRows, m_image.width(), visibleRows);
-        const QRect target(0, height() - visibleRows, width(), visibleRows);
-        painter.drawImage(target, m_image, source);
-    }
-
-private:
-    QImage m_image;
-    int m_rows = 0;
-};
 
 LongCaptureSidebar::LongCaptureSidebar(QWidget* parent)
     : QWidget(parent)
@@ -67,8 +30,10 @@ LongCaptureSidebar::LongCaptureSidebar(QWidget* parent)
     layout->setSpacing(8);
     layout->setSizeConstraint(QLayout::SetFixedSize);
 
-    m_preview = new SidebarThumbnailLabel(this);
+    m_thumbnailModel = new ThumbnailModel(QSize(kPreviewWidth, kPreviewHeight), 0.8, this);
+    m_preview = new ThumbnailView(this);
     m_preview->setFixedSize(kPreviewWidth, kPreviewHeight);
+    m_preview->setModel(m_thumbnailModel);
     layout->addWidget(m_preview);
 
     m_sizeLabel = new QLabel(QStringLiteral("已截取 0 px"), this);
@@ -98,7 +63,7 @@ LongCaptureSidebar::LongCaptureSidebar(QWidget* parent)
 void LongCaptureSidebar::setCapture(const QImage& thumbnail, int thumbnailRows,
                                     int logicalHeight)
 {
-    m_preview->setThumbnail(thumbnail, thumbnailRows);
+    m_thumbnailModel->setThumbnail(thumbnail, thumbnailRows);
     m_sizeLabel->setText(QStringLiteral("已截取 %1 px").arg(logicalHeight));
 }
 

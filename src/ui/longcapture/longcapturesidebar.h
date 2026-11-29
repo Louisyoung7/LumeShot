@@ -5,7 +5,8 @@
 #include <QWidget>
 
 class QLabel;
-class SidebarThumbnailLabel;
+class ThumbnailModel;
+class ThumbnailView;
 
 class LongCaptureSidebar : public QWidget {
     Q_OBJECT
@@ -25,6 +26,7 @@ protected:
     void keyPressEvent(QKeyEvent* event) override;
 
 private:
-    SidebarThumbnailLabel* m_preview = nullptr;
+    ThumbnailModel* m_thumbnailModel = nullptr;
+    ThumbnailView* m_preview = nullptr;
     QLabel* m_sizeLabel = nullptr;
 };

@@ -2,6 +2,7 @@
 
 #include "capture/screencapture.h"
 #include "capture/scrollcapture.h"
+#include "platform/scrolleventmonitor.h"
 #include "ui/longcapture/longcaptureframe.h"
 #include "ui/longcapture/longcapturepreview.h"
 #include "ui/longcapture/longcapturesidebar.h"
@@ -75,6 +76,14 @@ void LongCaptureSession::start(const QRect& region)
     m_sidebar = new LongCaptureSidebar;
     m_scroll = new ScrollCapture(this);
 
+    if (!m_scrollEvents) {
+        m_scrollEvents = new ScrollEventMonitor(this);
+        connect(m_scrollEvents, &ScrollEventMonitor::scrolled, this, [this] {
+            if (m_scroll)
+                m_scroll->requestCapture();
+        });
+    }
+
     connect(m_scroll, &ScrollCapture::previewChanged, this,
             [this](const QImage& thumbnail, int thumbnailRows, int logicalHeight) {
                 if (m_sidebar)
@@ -129,6 +138,12 @@ void LongCaptureSession::start(const QRect& region)
         ? ScrollCapture::kFirstDelayMs
         : kSidebarHintMs + ScrollCapture::kFirstDelayMs;
     m_scroll->start(region, firstDelayMs);
+
+    // 首帧之后再监听滚动，避免提示期/首帧前的滚轮事件提前触发抓屏
+    QTimer::singleShot(firstDelayMs, this, [this] {
+        if (m_active && m_scrollEvents)
+            m_scrollEvents->start();
+    });
 }
 
 void LongCaptureSession::finish()
@@ -154,6 +169,8 @@ void LongCaptureSession::closeWindows()
 
 void LongCaptureSession::cleanup()
 {
+    if (m_scrollEvents)
+        m_scrollEvents->stop();
     if (m_scroll) {
         m_scroll->deleteLater();
         m_scroll = nullptr;
