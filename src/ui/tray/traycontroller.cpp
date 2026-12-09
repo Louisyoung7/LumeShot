@@ -13,10 +13,14 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QSystemTrayIcon>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
 
 namespace {
+// 托盘就绪的轮询间隔，以及等待多久仍无托盘才显示回退窗口
+constexpr int kTrayPollIntervalMs = 1000;
+constexpr int kFallbackGraceMs = 4000;
 QIcon createTrayIcon()
 {
     QPixmap pixmap(64, 64);
@@ -39,60 +43,89 @@ TrayController::TrayController(QObject* parent)
 
 bool TrayController::start()
 {
-    const bool trayAvailable = QSystemTrayIcon::isSystemTrayAvailable();
-
-    if (trayAvailable) {
-        m_tray = new QSystemTrayIcon(createTrayIcon(), this);
-        m_tray->setToolTip(QStringLiteral("LumeShot 截屏工具"));
-
-        auto* menu = new QMenu();
-        m_regionAction = menu->addAction(QString());
-        m_longCaptureSeparator = menu->addSeparator();
-        m_longCaptureFinishAction = menu->addAction(QStringLiteral("完成长截图"));
-        m_longCaptureCancelAction = menu->addAction(QStringLiteral("取消长截图"));
-        menu->addSeparator();
-        QAction* fullScreenAction = menu->addAction(QStringLiteral("全屏截图"));
-        QAction* windowAction = menu->addAction(QStringLiteral("当前窗口截图"));
-        menu->addSeparator();
-        QAction* folderAction = menu->addAction(QStringLiteral("打开截图目录"));
-        QAction* settingsAction = menu->addAction(QStringLiteral("设置…"));
-        menu->addSeparator();
-        QAction* quitAction = menu->addAction(QStringLiteral("退出"));
-
-        connect(m_regionAction, &QAction::triggered, this, &TrayController::regionRequested);
-        connect(m_longCaptureFinishAction, &QAction::triggered, this,
-                &TrayController::longCaptureFinishRequested);
-        connect(m_longCaptureCancelAction, &QAction::triggered, this,
-                &TrayController::longCaptureCancelRequested);
-        connect(fullScreenAction, &QAction::triggered, this,
-                &TrayController::fullScreenRequested);
-        connect(windowAction, &QAction::triggered, this,
-                &TrayController::activeWindowRequested);
-        connect(folderAction, &QAction::triggered, this,
-                &TrayController::openFolderRequested);
-        connect(settingsAction, &QAction::triggered, this, &TrayController::settingsRequested);
-        connect(quitAction, &QAction::triggered, qApp, &QCoreApplication::quit);
-
-        m_tray->setContextMenu(menu);
-        m_tray->show();
-        setLongCaptureActive(false);
-    } else {
-        showFallbackWindow();
+    if (QSystemTrayIcon::isSystemTrayAvailable()) {
+        createTray();
+        return true;
     }
 
-    return trayAvailable;
+    // 开机自启时桌面托盘可能比本程序更晚就绪，先轮询等待；
+    // 超过宽限期仍不可用才显示回退窗口，避免每次开机都弹出独立入口窗口
+    qInfo() << "System tray not available yet; waiting for it to appear";
+    m_trayWatchTimer = new QTimer(this);
+    m_trayWatchTimer->setInterval(kTrayPollIntervalMs);
+    connect(m_trayWatchTimer, &QTimer::timeout, this, &TrayController::watchTray);
+    m_trayWatchTimer->start();
+    return false;
+}
+
+void TrayController::watchTray()
+{
+    if (QSystemTrayIcon::isSystemTrayAvailable()) {
+        m_trayWatchTimer->stop();
+        qInfo() << "System tray became available";
+        createTray();
+        dismissFallbackWindow();
+        return;
+    }
+
+    m_trayWaitElapsedMs += kTrayPollIntervalMs;
+    if (!m_fallbackWindow && m_trayWaitElapsedMs >= kFallbackGraceMs)
+        showFallbackWindow();
+}
+
+void TrayController::createTray()
+{
+    m_tray = new QSystemTrayIcon(createTrayIcon(), this);
+    m_tray->setToolTip(QStringLiteral("LumeShot 截屏工具"));
+
+    auto* menu = new QMenu();
+    m_regionAction = menu->addAction(QString());
+    m_longCaptureSeparator = menu->addSeparator();
+    m_longCaptureFinishAction = menu->addAction(QStringLiteral("完成长截图"));
+    m_longCaptureCancelAction = menu->addAction(QStringLiteral("取消长截图"));
+    menu->addSeparator();
+    QAction* fullScreenAction = menu->addAction(QStringLiteral("全屏截图"));
+    QAction* windowAction = menu->addAction(QStringLiteral("当前窗口截图"));
+    menu->addSeparator();
+    QAction* folderAction = menu->addAction(QStringLiteral("打开截图目录"));
+    QAction* settingsAction = menu->addAction(QStringLiteral("设置…"));
+    menu->addSeparator();
+    QAction* quitAction = menu->addAction(QStringLiteral("退出"));
+
+    connect(m_regionAction, &QAction::triggered, this, &TrayController::regionRequested);
+    connect(m_longCaptureFinishAction, &QAction::triggered, this,
+            &TrayController::longCaptureFinishRequested);
+    connect(m_longCaptureCancelAction, &QAction::triggered, this,
+            &TrayController::longCaptureCancelRequested);
+    connect(fullScreenAction, &QAction::triggered, this, &TrayController::fullScreenRequested);
+    connect(windowAction, &QAction::triggered, this, &TrayController::activeWindowRequested);
+    connect(folderAction, &QAction::triggered, this, &TrayController::openFolderRequested);
+    connect(settingsAction, &QAction::triggered, this, &TrayController::settingsRequested);
+    connect(quitAction, &QAction::triggered, qApp, &QCoreApplication::quit);
+
+    m_tray->setContextMenu(menu);
+    m_tray->show();
+    applyRegionLabel();
+    setLongCaptureActive(m_longCaptureActive);
 }
 
 void TrayController::updateRegionLabel(const QKeySequence& hotkey)
 {
-    if (!m_regionAction)
+    m_hotkey = hotkey;
+    applyRegionLabel();
+}
+
+void TrayController::applyRegionLabel()
+{
+    if (!m_regionAction || m_hotkey.isEmpty())
         return;
     m_regionAction->setText(QStringLiteral("区域截图（%1）")
-                                .arg(hotkey.toString(QKeySequence::NativeText)));
+                                .arg(m_hotkey.toString(QKeySequence::NativeText)));
 }
 
 void TrayController::setLongCaptureActive(bool active)
 {
+    m_longCaptureActive = active;
     if (!m_longCaptureFinishAction)
         return;
 
@@ -161,8 +194,19 @@ void TrayController::showFallbackWindow()
     connect(fullScreenButton, &QPushButton::clicked, this, &TrayController::fullScreenRequested);
     connect(windowButton, &QPushButton::clicked, this, &TrayController::activeWindowRequested);
     connect(settingsButton, &QPushButton::clicked, this, &TrayController::settingsRequested);
-    connect(m_fallbackWindow, &QObject::destroyed, qApp, &QCoreApplication::quit);
+    m_fallbackQuitConnection =
+        connect(m_fallbackWindow, &QObject::destroyed, qApp, &QCoreApplication::quit);
 
     m_fallbackWindow->adjustSize();
     m_fallbackWindow->show();
+}
+
+void TrayController::dismissFallbackWindow()
+{
+    if (!m_fallbackWindow)
+        return;
+
+    // 回退窗口关闭即退出程序；切换到托盘时只断开该连接并隐藏窗口
+    QObject::disconnect(m_fallbackQuitConnection);
+    m_fallbackWindow->hide();
 }
