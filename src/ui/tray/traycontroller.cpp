@@ -1,8 +1,11 @@
 #include "ui/tray/traycontroller.h"
 
+#include "ui/common/theme.h"
+
 #include <QAction>
 #include <QCoreApplication>
 #include <QDebug>
+#include <QFrame>
 #include <QIcon>
 #include <QKeySequence>
 #include <QLabel>
@@ -21,7 +24,7 @@ QIcon createTrayIcon()
 
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(QPen(QColor(0x33, 0xaa, 0xff), 5));
+    painter.setPen(QPen(theme::accent(), 5));
     painter.drawRoundedRect(QRectF(10, 18, 44, 36), 6, 6);
     painter.drawEllipse(QRectF(25, 24, 14, 14));
     painter.drawLine(QPointF(24, 12), QPointF(40, 12));
@@ -109,24 +112,50 @@ void TrayController::notify(const QString& title, const QString& message) const
 void TrayController::showFallbackWindow()
 {
     m_fallbackWindow = new QWidget;
+    m_fallbackWindow->setObjectName(QStringLiteral("fallbackWindow"));
     m_fallbackWindow->setWindowTitle(QStringLiteral("LumeShot"));
     m_fallbackWindow->setAttribute(Qt::WA_DeleteOnClose);
+    m_fallbackWindow->setMinimumWidth(420);
+
+    auto* title = new QLabel(QStringLiteral("LumeShot"), m_fallbackWindow);
+    title->setObjectName(QStringLiteral("appTitle"));
+    auto* subtitle = new QLabel(
+        QStringLiteral("当前桌面没有可用的系统托盘，可以直接从这里截图。"), m_fallbackWindow);
+    subtitle->setObjectName(QStringLiteral("appSubtitle"));
+    subtitle->setWordWrap(true);
+
+    auto* card = new QFrame(m_fallbackWindow);
+    card->setObjectName(QStringLiteral("card"));
+    auto* cardLayout = new QVBoxLayout(card);
+    cardLayout->setContentsMargins(14, 14, 14, 14);
+    cardLayout->setSpacing(10);
+
+    auto* regionButton = new QPushButton(QStringLiteral("区域截图"), card);
+    regionButton->setProperty("role", "primary");
+    auto* fullScreenButton = new QPushButton(QStringLiteral("全屏截图"), card);
+    fullScreenButton->setProperty("role", "ghost");
+    auto* windowButton = new QPushButton(QStringLiteral("当前窗口截图"), card);
+    windowButton->setProperty("role", "ghost");
+    auto* settingsButton = new QPushButton(QStringLiteral("设置…"), card);
+    settingsButton->setProperty("role", "ghost");
+    cardLayout->addWidget(regionButton);
+    cardLayout->addWidget(fullScreenButton);
+    cardLayout->addWidget(windowButton);
+    cardLayout->addWidget(settingsButton);
+
+    auto* hint = new QLabel(QStringLiteral("快捷键与保存方式可在“设置…”中修改。"),
+                            m_fallbackWindow);
+    hint->setObjectName(QStringLiteral("hint"));
+    hint->setWordWrap(true);
 
     auto* layout = new QVBoxLayout(m_fallbackWindow);
-    auto* hint = new QLabel(
-        QStringLiteral("当前桌面没有可用的系统托盘，可以直接使用下面的按钮截图。\n"
-                       "快捷键与保存方式可在“设置…”中修改。"));
-    hint->setWordWrap(true);
+    layout->setContentsMargins(24, 22, 24, 22);
+    layout->setSpacing(12);
+    layout->addWidget(title);
+    layout->addWidget(subtitle);
+    layout->addSpacing(2);
+    layout->addWidget(card);
     layout->addWidget(hint);
-
-    auto* regionButton = new QPushButton(QStringLiteral("区域截图"), m_fallbackWindow);
-    auto* fullScreenButton = new QPushButton(QStringLiteral("全屏截图"), m_fallbackWindow);
-    auto* windowButton = new QPushButton(QStringLiteral("当前窗口截图"), m_fallbackWindow);
-    auto* settingsButton = new QPushButton(QStringLiteral("设置…"), m_fallbackWindow);
-    layout->addWidget(regionButton);
-    layout->addWidget(fullScreenButton);
-    layout->addWidget(windowButton);
-    layout->addWidget(settingsButton);
 
     connect(regionButton, &QPushButton::clicked, this, &TrayController::regionRequested);
     connect(fullScreenButton, &QPushButton::clicked, this, &TrayController::fullScreenRequested);
@@ -134,6 +163,6 @@ void TrayController::showFallbackWindow()
     connect(settingsButton, &QPushButton::clicked, this, &TrayController::settingsRequested);
     connect(m_fallbackWindow, &QObject::destroyed, qApp, &QCoreApplication::quit);
 
-    m_fallbackWindow->resize(340, 220);
+    m_fallbackWindow->adjustSize();
     m_fallbackWindow->show();
 }

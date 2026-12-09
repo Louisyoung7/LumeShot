@@ -3,6 +3,7 @@
 #include <QFocusEvent>
 #include <QKeyEvent>
 #include <QMessageBox>
+#include <QStyle>
 
 namespace {
 // 只按下修饰键时不算完成录制，继续等待主键
@@ -118,6 +119,9 @@ void HotkeyEdit::startRecording()
     m_pendingText.clear();
     setFocus(Qt::MouseFocusReason);
     grabKeyboard();
+    setProperty("recording", true);
+    style()->unpolish(this);
+    style()->polish(this);
     refreshText();
 }
 
@@ -129,6 +133,9 @@ void HotkeyEdit::stopRecording()
     m_recording = false;
     releaseKeyboard();
     m_pendingText.clear();
+    setProperty("recording", false);
+    style()->unpolish(this);
+    style()->polish(this);
     refreshText();
 }
 

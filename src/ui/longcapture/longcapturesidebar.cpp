@@ -3,17 +3,18 @@
 #include "ui/longcapture/thumbnailmodel.h"
 #include "ui/longcapture/thumbnailview.h"
 
+#include <QFrame>
+#include <QGraphicsDropShadowEffect>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
-#include <QPaintEvent>
-#include <QPainter>
 #include <QPushButton>
 #include <QVBoxLayout>
 
 namespace {
 constexpr int kPreviewWidth = 140;   // 预览区尺寸
 constexpr int kPreviewHeight = 260;
+constexpr int kShadowMargin = 16;    // 给面板投影留出的空间
 } // namespace
 
 LongCaptureSidebar::LongCaptureSidebar(QWidget* parent)
@@ -23,34 +24,60 @@ LongCaptureSidebar::LongCaptureSidebar(QWidget* parent)
     setAttribute(Qt::WA_DeleteOnClose);
     setAttribute(Qt::WA_TranslucentBackground);
     setFocusPolicy(Qt::StrongFocus);
-    setFixedWidth(kPreviewWidth + 32);
 
-    auto* layout = new QVBoxLayout(this);
+    auto* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(kShadowMargin, kShadowMargin, kShadowMargin, kShadowMargin);
+    outer->setSizeConstraint(QLayout::SetFixedSize);
+
+    auto* panel = new QFrame(this);
+    panel->setObjectName(QStringLiteral("hudCard"));
+    auto* shadow = new QGraphicsDropShadowEffect(panel);
+    shadow->setBlurRadius(34);
+    shadow->setOffset(0, 10);
+    shadow->setColor(QColor(0, 0, 0, 165));
+    panel->setGraphicsEffect(shadow);
+    outer->addWidget(panel);
+
+    auto* layout = new QVBoxLayout(panel);
     layout->setContentsMargins(16, 16, 16, 16);
-    layout->setSpacing(8);
-    layout->setSizeConstraint(QLayout::SetFixedSize);
+    layout->setSpacing(10);
+
+    auto* titleDot = new QLabel(panel);
+    titleDot->setObjectName(QStringLiteral("accentDot"));
+    titleDot->setFixedSize(8, 8);
+    auto* title = new QLabel(QStringLiteral("滚动长截图"), panel);
+    title->setObjectName(QStringLiteral("cardTitle"));
+
+    auto* header = new QHBoxLayout;
+    header->setSpacing(7);
+    header->addWidget(titleDot);
+    header->addWidget(title);
+    header->addStretch(1);
+    layout->addLayout(header);
 
     m_thumbnailModel = new ThumbnailModel(QSize(kPreviewWidth, kPreviewHeight), 0.8, this);
-    m_preview = new ThumbnailView(this);
+    m_preview = new ThumbnailView(panel);
     m_preview->setFixedSize(kPreviewWidth, kPreviewHeight);
     m_preview->setModel(m_thumbnailModel);
-    layout->addWidget(m_preview);
+    layout->addWidget(m_preview, 0, Qt::AlignHCenter);
 
-    m_sizeLabel = new QLabel(QStringLiteral("已截取 0 px"), this);
-    m_sizeLabel->setStyleSheet(QStringLiteral("color: white;"));
+    m_sizeLabel = new QLabel(QStringLiteral("已截取 0 px"), panel);
+    m_sizeLabel->setObjectName(QStringLiteral("accentLabel"));
     m_sizeLabel->setAlignment(Qt::AlignCenter);
     layout->addWidget(m_sizeLabel);
 
-    auto* hint = new QLabel(QStringLiteral("请滚动页面继续截取"), this);
-    hint->setStyleSheet(QStringLiteral("color: #aaaaaa;"));
+    auto* hint = new QLabel(QStringLiteral("请滚动页面继续截取"), panel);
+    hint->setObjectName(QStringLiteral("hint"));
     hint->setAlignment(Qt::AlignCenter);
     layout->addWidget(hint);
 
     auto* buttonRow = new QHBoxLayout;
     buttonRow->setSpacing(8);
-    auto* finishButton = new QPushButton(QStringLiteral("完成"), this);
-    auto* cancelButton = new QPushButton(QStringLiteral("取消"), this);
+    auto* finishButton = new QPushButton(QStringLiteral("完成"), panel);
+    finishButton->setProperty("role", "primary");
     finishButton->setToolTip(QStringLiteral("Enter"));
+    auto* cancelButton = new QPushButton(QStringLiteral("取消"), panel);
+    cancelButton->setProperty("role", "ghost");
     cancelButton->setToolTip(QStringLiteral("Esc"));
     buttonRow->addWidget(finishButton);
     buttonRow->addWidget(cancelButton);
@@ -65,16 +92,6 @@ void LongCaptureSidebar::setCapture(const QImage& thumbnail, int thumbnailRows,
 {
     m_thumbnailModel->setThumbnail(thumbnail, thumbnailRows);
     m_sizeLabel->setText(QStringLiteral("已截取 %1 px").arg(logicalHeight));
-}
-
-void LongCaptureSidebar::paintEvent(QPaintEvent* event)
-{
-    Q_UNUSED(event)
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor(24, 24, 24, 235));
-    painter.drawRoundedRect(rect(), 8, 8);
 }
 
 void LongCaptureSidebar::keyPressEvent(QKeyEvent* event)

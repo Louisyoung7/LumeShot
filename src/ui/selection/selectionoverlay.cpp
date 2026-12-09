@@ -2,6 +2,7 @@
 
 #include "capture/screencapture.h"
 #include "ui/common/selectionframe.h"
+#include "ui/common/theme.h"
 #include "ui/common/toolbaricons.h"
 
 #include <QFontMetrics>
@@ -13,12 +14,11 @@
 
 namespace {
 constexpr int kMinimumSelection = 4;   // 小于该尺寸视为单击
-constexpr int kButtonSize = 36;
-constexpr int kButtonGap = 4;
-constexpr int kToolbarOffset = 8;      // 工具栏与选区的间距
+constexpr int kButtonSize = 38;
+constexpr int kButtonGap = 6;
+constexpr int kToolbarPadding = 6;
+constexpr int kToolbarOffset = 10;     // 工具栏与选区的间距
 constexpr int kScreenMargin = 10;
-
-constexpr QColor kAccentColor(0x33, 0xaa, 0xff);
 } // namespace
 
 SelectionOverlay::SelectionOverlay(const QPixmap& desktop, const QRect& virtualGeometry,
@@ -46,7 +46,7 @@ void SelectionOverlay::paintEvent(QPaintEvent* event)
 
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.fillRect(rect(), QColor(0, 0, 0, 110));
+    painter.fillRect(rect(), QColor(0, 0, 0, 120));
 
     const QRect selection = m_selection.normalized().intersected(rect());
     if (selection.isEmpty())
@@ -64,21 +64,29 @@ void SelectionOverlay::paintEvent(QPaintEvent* event)
 
     selectionframe::drawSelectionFrame(painter, selection);
 
-    // 尺寸提示，贴着选区左上角显示
+    // 尺寸提示，做成贴边胶囊，贴着选区左上角显示
     const QString text = QStringLiteral("%1 × %2").arg(selection.width()).arg(selection.height());
     QFont font = painter.font();
-    font.setPointSizeF(10);
+    font.setPointSizeF(9.5);
+    font.setWeight(QFont::DemiBold);
     painter.setFont(font);
-    QRect labelRect = QFontMetrics(font).boundingRect(text).adjusted(-8, -4, 8, 4);
-    QPoint labelPos = selection.topLeft() + QPoint(0, -labelRect.height() - 4);
+    const QRect textRect = QFontMetrics(font).boundingRect(text);
+    QRect labelRect(0, 0, textRect.width() + 18, textRect.height() + 10);
+    QPoint labelPos = selection.topLeft() + QPoint(0, -labelRect.height() - 6);
     if (labelPos.y() < 0)
-        labelPos = selection.topLeft() + QPoint(4, 4);
+        labelPos = selection.topLeft() + QPoint(kToolbarOffset, kToolbarOffset);
     if (labelPos.x() + labelRect.width() > width())
-        labelPos.setX(width() - labelRect.width() - 4);
+        labelPos.setX(width() - labelRect.width() - kToolbarOffset);
     labelRect.moveTopLeft(labelPos);
 
-    painter.fillRect(labelRect, QColor(0, 0, 0, 170));
-    painter.setPen(Qt::white);
+    theme::paintSoftShadow(painter, QRectF(labelRect), 7, 6, 80);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(14, 15, 20, 205));
+    painter.drawRoundedRect(QRectF(labelRect), 7, 7);
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(QColor(255, 255, 255, 34), 1));
+    painter.drawRoundedRect(QRectF(labelRect).adjusted(0.5, 0.5, -0.5, -0.5), 7, 7);
+    painter.setPen(theme::textPrimary());
     painter.drawText(labelRect, Qt::AlignCenter, text);
 
     // 拖拽过程中不显示工具栏，松手后再出现
@@ -86,21 +94,44 @@ void SelectionOverlay::paintEvent(QPaintEvent* event)
         return;
 
     const QRect bar = toolbarRect();
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor(0, 0, 0, 170));
-    painter.drawRoundedRect(bar, 8, 8);
+    theme::paintSoftShadow(painter, QRectF(bar), 12, 10);
+    theme::paintGlassPanel(painter, QRectF(bar), 12);
 
     for (ToolButton button : {ToolButton::Confirm, ToolButton::Save, ToolButton::Pin,
                               ToolButton::LongShot, ToolButton::Cancel}) {
         const QRect area = buttonRect(button);
-        if (button == m_hoveredButton || button == m_pressedButton) {
-            painter.setBrush(QColor(255, 255, 255, m_pressedButton == button ? 70 : 35));
-            painter.drawRoundedRect(area.adjusted(2, 2, -2, -2), 6, 6);
+        const QRectF face = QRectF(area).adjusted(1, 1, -1, -1);
+        const bool pressed = m_pressedButton == button;
+        if (button == ToolButton::Confirm) {
+            theme::paintPrimaryButton(painter, face, 10);
+        } else if (button == m_hoveredButton || pressed) {
+            if (button == ToolButton::Cancel) {
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(QColor(255, 107, 107, pressed ? 58 : 34));
+                painter.drawRoundedRect(face, 10, 10);
+            } else {
+                theme::paintButtonHover(painter, face, 10, pressed);
+            }
         }
-        const QColor iconColor = button == ToolButton::LongShot
-                                     ? QColor(0xff, 0xa5, 0x33)
-                                     : (button == ToolButton::Pin ? QColor(0x33, 0xaa, 0xff)
-                                                                  : QColor(Qt::white));
+
+        QColor iconColor = theme::textPrimary();
+        switch (button) {
+        case ToolButton::Confirm:
+            iconColor = Qt::white;
+            break;
+        case ToolButton::Pin:
+            iconColor = theme::accent();
+            break;
+        case ToolButton::LongShot:
+            iconColor = theme::warning();
+            break;
+        case ToolButton::Cancel:
+            iconColor = theme::danger();
+            break;
+        default:
+            break;
+        }
+
         switch (button) {
         case ToolButton::Confirm:
             toolbaricons::drawCheckIcon(painter, area, iconColor);
@@ -246,18 +277,19 @@ QRect SelectionOverlay::toolbarRect() const
     if (selection.isEmpty())
         return {};
 
-    const int toolbarHeight = kButtonSize * 5 + kButtonGap * 4;
+    const int toolbarWidth = kButtonSize + kToolbarPadding * 2;
+    const int toolbarHeight = kButtonSize * 5 + kButtonGap * 4 + kToolbarPadding * 2;
 
     // 优先放在选区右侧，右侧放不下就翻到左侧
     int x = selection.right() + kToolbarOffset;
-    if (x + kButtonSize > width() - kScreenMargin)
-        x = selection.left() - kToolbarOffset - kButtonSize;
-    x = qBound(kScreenMargin, x, width() - kButtonSize - kScreenMargin);
+    if (x + toolbarWidth > width() - kScreenMargin)
+        x = selection.left() - kToolbarOffset - toolbarWidth;
+    x = qBound(kScreenMargin, x, width() - toolbarWidth - kScreenMargin);
 
     int y = selection.center().y() - toolbarHeight / 2;
     y = qBound(kScreenMargin, y, height() - toolbarHeight - kScreenMargin);
 
-    return QRect(x, y, kButtonSize, toolbarHeight);
+    return QRect(x, y, toolbarWidth, toolbarHeight);
 }
 
 QRect SelectionOverlay::buttonRect(ToolButton button) const
@@ -267,8 +299,8 @@ QRect SelectionOverlay::buttonRect(ToolButton button) const
     const QRect bar = toolbarRect();
     if (bar.isEmpty())
         return {};
-    const int offset = int(button) * (kButtonSize + kButtonGap);
-    return QRect(bar.x(), bar.y() + offset, kButtonSize, kButtonSize);
+    const int offset = kToolbarPadding + int(button) * (kButtonSize + kButtonGap);
+    return QRect(bar.x() + kToolbarPadding, bar.y() + offset, kButtonSize, kButtonSize);
 }
 
 SelectionOverlay::ToolButton SelectionOverlay::buttonAt(const QPoint& position) const

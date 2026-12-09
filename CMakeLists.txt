@@ -78,6 +78,7 @@ set(LUMESHOT_UPDATE_SOURCES
 )
 
 set(LUMESHOT_UI_SOURCES
+    src/ui/common/theme.cpp
     src/ui/tray/traycontroller.cpp
     src/ui/selection/selectionoverlay.cpp
     src/ui/pin/pinwindow.cpp
@@ -100,6 +101,13 @@ qt_add_executable(lumeshot
     ${LUMESHOT_PLATFORM_SOURCES}
     ${LUMESHOT_UPDATE_SOURCES}
     ${LUMESHOT_UI_SOURCES}
+)
+
+# 界面主题资源：复选框对勾
+qt_add_resources(lumeshot "theme_resources"
+    PREFIX "/theme"
+    BASE "resources"
+    FILES resources/check.png resources/check@2x.png
 )
 
 # src 作为头文件根，源文件里用 "app/xxx.h"、"ui/tray/xxx.h" 标明所属模块

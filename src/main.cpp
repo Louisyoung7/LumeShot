@@ -1,5 +1,6 @@
 #include "app/appcontroller.h"
 #include "log/filelogger.h"
+#include "ui/common/theme.h"
 
 #include <QApplication>
 #include <QDebug>
@@ -24,6 +25,7 @@ int main(int argc, char* argv[])
     QApplication::setApplicationDisplayName(QStringLiteral("LumeShot"));
     QApplication::setApplicationVersion(QStringLiteral(APP_VERSION));
     QApplication::setQuitOnLastWindowClosed(false);
+    theme::applyTo(app);
     FileLogger::install();
 
     if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {

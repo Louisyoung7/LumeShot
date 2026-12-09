@@ -1,6 +1,8 @@
 // 模块 ui：选区边框绘制，框选遮罩与长截图边框共用。
 #pragma once
 
+#include "ui/common/theme.h"
+
 #include <QColor>
 #include <QPainter>
 #include <QRect>
@@ -9,7 +11,7 @@ namespace selectionframe {
 
 inline QColor accentColor()
 {
-    return QColor(0x33, 0xaa, 0xff);
+    return theme::accent();
 }
 
 // 深色外圈 + 亮色内圈 + 四角把手，保证在深浅背景上都清晰可见

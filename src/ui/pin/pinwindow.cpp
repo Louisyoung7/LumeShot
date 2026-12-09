@@ -1,5 +1,7 @@
 #include "ui/pin/pinwindow.h"
 
+#include "ui/common/theme.h"
+
 #include <QContextMenuEvent>
 #include <QCursor>
 #include <QMenu>
@@ -10,12 +12,11 @@
 #include <cmath>
 
 namespace {
-constexpr int kBorderWidth = 3;                        // 亮色边框宽度
+constexpr int kBorderWidth = 2;                        // 亮色边框宽度
 constexpr int kEdgeWidth = 1;                          // 边框外侧的深色描边
 constexpr qreal kMinScale = 0.1;                       // 通常的缩小下限
 constexpr qreal kMaxScale = 8.0;                       // 通常的放大上限
 constexpr double kMaxScaledPixels = 40'000'000.0;      // 长图放大后的 pixmap 像素预算
-const QColor kBorderColor(0x33, 0xaa, 0xff);
 
 // 长截图原图可能高达 20000 物理像素，直接放到 8 倍会申请数 GB 内存。
 // 普通截图维持原有 8 倍上限，只有需要初始适配的长图按像素预算收紧。
@@ -122,11 +123,15 @@ void PinWindow::paintEvent(QPaintEvent* event)
     Q_UNUSED(event)
     QPainter painter(this);
 
-    // 外沿一道深色描边，再向内画亮色边框
+    // 外沿一道深色描边，再向内画亮色边框，与图片之间补一条细高光
     const int frame = kBorderWidth + kEdgeWidth;
-    painter.fillRect(rect(), QColor(0, 0, 0, 160));
+    painter.fillRect(rect(), QColor(8, 9, 12, 190));
     painter.fillRect(rect().adjusted(kEdgeWidth, kEdgeWidth, -kEdgeWidth, -kEdgeWidth),
-                     kBorderColor);
+                     theme::accent());
+    painter.setPen(QPen(QColor(255, 255, 255, 40), 1));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawRect(QRectF(rect()).adjusted(frame - 0.5, frame - 0.5,
+                                             -(frame - 0.5), -(frame - 0.5)));
 
     painter.drawPixmap(QPoint(frame, frame), m_pixmap);
 }

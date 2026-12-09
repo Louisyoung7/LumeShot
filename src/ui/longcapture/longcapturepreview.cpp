@@ -1,5 +1,6 @@
 #include "ui/longcapture/longcapturepreview.h"
 
+#include "ui/common/theme.h"
 #include "ui/common/toolbaricons.h"
 
 #include <QKeyEvent>
@@ -11,18 +12,21 @@
 #include <cmath>
 
 namespace {
-constexpr int kBorderWidth = 3;              // 亮色边框宽度
+constexpr int kBorderWidth = 2;              // 亮色边框宽度
 constexpr int kEdgeWidth = 1;                // 边框外侧的深色描边
 constexpr int kFrame = kBorderWidth + kEdgeWidth;
-constexpr int kButtonSize = 36;
-constexpr int kButtonGap = 4;
+constexpr int kShadowMargin = 12;            // 四周给投影留出的空间
+constexpr int kButtonSize = 38;
+constexpr int kButtonGap = 6;
+constexpr int kToolbarPadding = 6;
 constexpr int kSidebarGap = 8;               // 图片与侧边栏的间距
-constexpr int kToolbarHeight = kButtonSize * 4 + kButtonGap * 3;
+constexpr int kToolbarWidth = kButtonSize + kToolbarPadding * 2;
+constexpr int kToolbarHeight =
+    kButtonSize * 4 + kButtonGap * 3 + kToolbarPadding * 2;
 constexpr qreal kMaxWidthRatio = 0.7;        // 预览占屏幕可用区域的最大比例
 constexpr qreal kMaxHeightRatio = 0.85;
 constexpr qreal kMinZoom = 0.1;             // 相对初始适配尺寸的缩放范围
 constexpr qreal kMaxZoom = 8.0;
-const QColor kAccentColor(0x33, 0xaa, 0xff);
 } // namespace
 
 LongCapturePreview::LongCapturePreview(const QImage& image, const QRect& available,
@@ -52,8 +56,11 @@ LongCapturePreview::LongCapturePreview(const QImage& image, const QRect& availab
 
 void LongCapturePreview::applyDisplaySize()
 {
-    const int height = qMax(m_displaySize.height() + kFrame * 2, kToolbarHeight + kFrame * 2);
-    setFixedSize(m_displaySize.width() + kFrame * 2 + kSidebarGap + kButtonSize, height);
+    const int contentHeight = m_displaySize.height() + (kShadowMargin + kFrame) * 2;
+    const int height = qMax(contentHeight, kToolbarHeight + (kShadowMargin + kFrame) * 2);
+    const int width = m_displaySize.width() + (kShadowMargin + kFrame) * 2
+                      + kSidebarGap + kToolbarWidth;
+    setFixedSize(width, height);
 }
 
 void LongCapturePreview::paintEvent(QPaintEvent* event)
@@ -64,29 +71,52 @@ void LongCapturePreview::paintEvent(QPaintEvent* event)
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
 
-    // 与钉图一致的边框：深色外沿 + 亮色内圈
+    // 与钉图一致的边框：深色外沿 + 亮色内圈，外侧再加一层柔和投影
     const QRect image = imageRect();
     const QRect frame = image.adjusted(-kFrame, -kFrame, kFrame, kFrame);
-    painter.fillRect(frame, QColor(0, 0, 0, 160));
+    theme::paintSoftShadow(painter, QRectF(frame), kFrame + 2, kShadowMargin, 140);
+    painter.fillRect(frame, QColor(8, 9, 12, 190));
     painter.fillRect(frame.adjusted(kEdgeWidth, kEdgeWidth, -kEdgeWidth, -kEdgeWidth),
-                     kAccentColor);
+                     theme::accent());
 
     painter.drawImage(QRectF(image), m_image, QRectF(m_image.rect()));
 
     // 右侧边栏
     const QRect bar = toolbarRect();
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor(0, 0, 0, 170));
-    painter.drawRoundedRect(bar, 8, 8);
+    theme::paintSoftShadow(painter, QRectF(bar), 12, 10);
+    theme::paintGlassPanel(painter, QRectF(bar), 12);
 
     for (Button button : {Button::Confirm, Button::Save, Button::Pin, Button::Cancel}) {
         const QRect area = buttonRect(button);
-        if (button == m_hoveredButton) {
-            const bool pressed = m_pressingButton && m_pressedButton == button;
-            painter.setBrush(QColor(255, 255, 255, pressed ? 70 : 35));
-            painter.drawRoundedRect(area.adjusted(2, 2, -2, -2), 6, 6);
+        const QRectF face = QRectF(area).adjusted(1, 1, -1, -1);
+        const bool pressed = m_pressingButton && m_pressedButton == button;
+        if (button == Button::Confirm) {
+            theme::paintPrimaryButton(painter, face, 10);
+        } else if (button == m_hoveredButton) {
+            if (button == Button::Cancel) {
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(QColor(255, 107, 107, pressed ? 58 : 34));
+                painter.drawRoundedRect(face, 10, 10);
+            } else {
+                theme::paintButtonHover(painter, face, 10, pressed);
+            }
         }
-        const QColor iconColor = button == Button::Pin ? kAccentColor : QColor(Qt::white);
+
+        QColor iconColor = theme::textPrimary();
+        switch (button) {
+        case Button::Confirm:
+            iconColor = Qt::white;
+            break;
+        case Button::Pin:
+            iconColor = theme::accent();
+            break;
+        case Button::Cancel:
+            iconColor = theme::danger();
+            break;
+        default:
+            break;
+        }
+
         switch (button) {
         case Button::Confirm:
             toolbaricons::drawCheckIcon(painter, area, iconColor);
@@ -193,15 +223,16 @@ void LongCapturePreview::wheelEvent(QWheelEvent* event)
     // 以光标下的图像位置为锚点缩放，与钉图保持一致
     const QPoint globalPos = event->globalPosition().toPoint();
     const QPoint local = mapFromGlobal(globalPos);
-    const qreal anchorX = qreal(local.x() - kFrame) / m_displaySize.width();
-    const qreal anchorY = qreal(local.y() - kFrame) / m_displaySize.height();
+    const int imageOffset = kShadowMargin + kFrame;
+    const qreal anchorX = qreal(local.x() - imageOffset) / m_displaySize.width();
+    const qreal anchorY = qreal(local.y() - imageOffset) / m_displaySize.height();
 
     m_zoom = target;
     m_displaySize = (QSizeF(m_baseSize) * m_zoom).toSize();
     applyDisplaySize();
 
-    const QPointF newLocal(kFrame + anchorX * m_displaySize.width(),
-                           kFrame + anchorY * m_displaySize.height());
+    const QPointF newLocal(imageOffset + anchorX * m_displaySize.width(),
+                           imageOffset + anchorY * m_displaySize.height());
     move(pos() + (globalPos - mapToGlobal(newLocal.toPoint())));
     event->accept();
 }
@@ -215,23 +246,24 @@ void LongCapturePreview::showEvent(QShowEvent* event)
 
 QRect LongCapturePreview::imageRect() const
 {
-    return QRect(QPoint(kFrame, kFrame), m_displaySize);
+    return QRect(QPoint(kShadowMargin + kFrame, kShadowMargin + kFrame), m_displaySize);
 }
 
 QRect LongCapturePreview::toolbarRect() const
 {
     const QRect image = imageRect();
     const int x = image.right() + 1 + kSidebarGap;
-    const int y = qBound(kFrame, image.center().y() - kToolbarHeight / 2,
-                         height() - kToolbarHeight - kFrame);
-    return QRect(x, y, kButtonSize, kToolbarHeight);
+    const int margin = kShadowMargin + kFrame;
+    const int y = qBound(margin, image.center().y() - kToolbarHeight / 2,
+                         height() - kToolbarHeight - margin);
+    return QRect(x, y, kToolbarWidth, kToolbarHeight);
 }
 
 QRect LongCapturePreview::buttonRect(Button button) const
 {
     const QRect bar = toolbarRect();
-    const int offset = int(button) * (kButtonSize + kButtonGap);
-    return QRect(bar.x(), bar.y() + offset, kButtonSize, kButtonSize);
+    const int offset = kToolbarPadding + int(button) * (kButtonSize + kButtonGap);
+    return QRect(bar.x() + kToolbarPadding, bar.y() + offset, kButtonSize, kButtonSize);
 }
 
 LongCapturePreview::Button LongCapturePreview::buttonAt(const QPoint& position) const

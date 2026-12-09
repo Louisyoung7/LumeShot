@@ -3,10 +3,9 @@
 #include <QCheckBox>
 #include <QCoreApplication>
 #include <QDesktopServices>
-#include <QDialogButtonBox>
 #include <QEvent>
 #include <QFileDialog>
-#include <QFormLayout>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -15,59 +14,157 @@
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QUrl>
+#include <QVBoxLayout>
 
 #include <utility>
+
+namespace {
+QFrame* createCard(QWidget* parent)
+{
+    auto* card = new QFrame(parent);
+    card->setObjectName(QStringLiteral("card"));
+    return card;
+}
+
+QLabel* createSectionTitle(const QString& text, QWidget* parent)
+{
+    auto* label = new QLabel(text, parent);
+    label->setObjectName(QStringLiteral("sectionTitle"));
+    return label;
+}
+
+QLabel* createHint(const QString& text, QWidget* parent)
+{
+    auto* label = new QLabel(text, parent);
+    label->setObjectName(QStringLiteral("hint"));
+    label->setWordWrap(true);
+    return label;
+}
+} // namespace
 
 SettingsDialog::SettingsDialog(const AppSettings& settings, QWidget* parent)
     : QDialog(parent)
 {
     setWindowTitle(QStringLiteral("LumeShot 设置"));
     setModal(true);
-    setMinimumWidth(480);
+    setMinimumWidth(560);
 
+    auto* title = new QLabel(QStringLiteral("设置"), this);
+    title->setObjectName(QStringLiteral("appTitle"));
+    auto* subtitle =
+        new QLabel(QStringLiteral("快捷键、截图后的处理方式与启动选项"), this);
+    subtitle->setObjectName(QStringLiteral("appSubtitle"));
+
+    auto* header = new QVBoxLayout;
+    header->setSpacing(4);
+    header->addWidget(title);
+    header->addWidget(subtitle);
+
+    // 全局快捷键
     m_hotkeyEdit = new HotkeyEdit(this);
+    m_hotkeyEdit->setProperty("role", "hotkey");
     m_hotkeyEdit->setKeySequence(settings.hotkey);
-    m_hotkeyEdit->setMinimumWidth(220);
 
+    auto* hotkeyCard = createCard(this);
+    auto* hotkeyLayout = new QVBoxLayout(hotkeyCard);
+    hotkeyLayout->setContentsMargins(18, 16, 18, 18);
+    hotkeyLayout->setSpacing(10);
+    hotkeyLayout->addWidget(createSectionTitle(QStringLiteral("全局快捷键"), hotkeyCard));
+    hotkeyLayout->addWidget(m_hotkeyEdit);
+    hotkeyLayout->addWidget(createHint(
+        QStringLiteral("在任意应用中按下该组合键即可开始区域截图；点击上方按钮可重新录制。"),
+        hotkeyCard));
+
+    // 截图后处理
     m_autoCopyCheck = new QCheckBox(QStringLiteral("截图后自动复制到剪贴板"), this);
     m_autoCopyCheck->setChecked(settings.autoCopy);
 
     m_autoSaveCheck = new QCheckBox(QStringLiteral("截图后自动保存为 PNG"), this);
     m_autoSaveCheck->setChecked(settings.autoSave);
 
+    m_directoryEdit = new QLineEdit(settings.effectiveSaveDirectory(), this);
+    m_browseButton = new QPushButton(QStringLiteral("浏览…"), this);
+    m_browseButton->setProperty("role", "ghost");
+    m_browseButton->setAutoDefault(false);
+
+    auto* directoryRow = new QHBoxLayout;
+    directoryRow->setSpacing(8);
+    directoryRow->addWidget(m_directoryEdit, 1);
+    directoryRow->addWidget(m_browseButton);
+
+    auto* directoryLabel = new QLabel(QStringLiteral("保存目录"), this);
+    directoryLabel->setObjectName(QStringLiteral("hint"));
+
+    auto* captureCard = createCard(this);
+    auto* captureLayout = new QVBoxLayout(captureCard);
+    captureLayout->setContentsMargins(18, 16, 18, 18);
+    captureLayout->setSpacing(10);
+    captureLayout->addWidget(createSectionTitle(QStringLiteral("截图后处理"), captureCard));
+    captureLayout->addWidget(m_autoCopyCheck);
+    captureLayout->addWidget(m_autoSaveCheck);
+    captureLayout->addSpacing(2);
+    captureLayout->addWidget(directoryLabel);
+    captureLayout->addLayout(directoryRow);
+
+    // 启动与更新
     m_autostartCheck = new QCheckBox(QStringLiteral("开机自动启动"), this);
     m_autostartCheck->setChecked(settings.autostart);
 
-    m_directoryEdit = new QLineEdit(settings.effectiveSaveDirectory(), this);
-    m_browseButton = new QPushButton(QStringLiteral("浏览…"), this);
-
-    auto* directoryRow = new QHBoxLayout;
-    directoryRow->addWidget(m_directoryEdit);
-    directoryRow->addWidget(m_browseButton);
-
     m_versionLabel = new QLabel(
         QStringLiteral("当前版本 %1").arg(QCoreApplication::applicationVersion()), this);
+    m_versionLabel->setObjectName(QStringLiteral("hint"));
     m_checkUpdateButton = new QPushButton(QStringLiteral("检查更新"), this);
+    m_checkUpdateButton->setProperty("role", "ghost");
+    m_checkUpdateButton->setAutoDefault(false);
 
     auto* updateRow = new QHBoxLayout;
+    updateRow->setSpacing(8);
     updateRow->addWidget(m_versionLabel, 1);
     updateRow->addWidget(m_checkUpdateButton);
 
-    auto* form = new QFormLayout(this);
-    form->addRow(QStringLiteral("全局快捷键"), m_hotkeyEdit);
-    form->addRow(m_autoCopyCheck);
-    form->addRow(m_autoSaveCheck);
-    form->addRow(QStringLiteral("保存目录"), directoryRow);
-    form->addRow(m_autostartCheck);
-    form->addRow(QStringLiteral("版本"), updateRow);
+    auto* divider = new QFrame(this);
+    divider->setObjectName(QStringLiteral("divider"));
+    divider->setFixedHeight(1);
 
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("保存"));
-    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
-    form->addRow(buttons);
+    auto* startupCard = createCard(this);
+    auto* startupLayout = new QVBoxLayout(startupCard);
+    startupLayout->setContentsMargins(18, 16, 18, 18);
+    startupLayout->setSpacing(10);
+    startupLayout->addWidget(createSectionTitle(QStringLiteral("启动与更新"), startupCard));
+    startupLayout->addWidget(m_autostartCheck);
+    startupLayout->addSpacing(4);
+    startupLayout->addWidget(divider);
+    startupLayout->addSpacing(4);
+    startupLayout->addLayout(updateRow);
 
-    connect(buttons, &QDialogButtonBox::accepted, this, &SettingsDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, this, &SettingsDialog::reject);
+    auto* saveButton = new QPushButton(QStringLiteral("保存"), this);
+    saveButton->setProperty("role", "primary");
+    // 不用 QDialogButtonBox：它会把第一个按钮设为默认按钮，而默认状态会绕过样式表背景
+    saveButton->setAutoDefault(false);
+    saveButton->setDefault(false);
+
+    auto* cancelButton = new QPushButton(QStringLiteral("取消"), this);
+    cancelButton->setProperty("role", "ghost");
+    cancelButton->setAutoDefault(false);
+    cancelButton->setDefault(false);
+
+    auto* footer = new QHBoxLayout;
+    footer->setSpacing(10);
+    footer->addStretch(1);
+    footer->addWidget(saveButton);
+    footer->addWidget(cancelButton);
+
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(26, 24, 26, 22);
+    root->setSpacing(16);
+    root->addLayout(header);
+    root->addWidget(hotkeyCard);
+    root->addWidget(captureCard);
+    root->addWidget(startupCard);
+    root->addLayout(footer);
+
+    connect(saveButton, &QPushButton::clicked, this, &SettingsDialog::accept);
+    connect(cancelButton, &QPushButton::clicked, this, &SettingsDialog::reject);
     connect(m_browseButton, &QPushButton::clicked, this, &SettingsDialog::browseDirectory);
     connect(m_autoSaveCheck, &QCheckBox::toggled, this, &SettingsDialog::updateDirectoryEnabled);
     connect(m_checkUpdateButton, &QPushButton::clicked, this, [this] {
