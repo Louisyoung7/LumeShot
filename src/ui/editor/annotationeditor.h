@@ -12,6 +12,7 @@
 #include <QVector>
 #include <QWidget>
 
+class InlineTextEdit;
 class QEvent;
 class QKeyEvent;
 class QMouseEvent;
@@ -102,6 +103,9 @@ private:
     QString toolButtonTooltip(ToolButton button) const;
     QString actionButtonTooltip(ActionButton button) const;
     QPointF displayToImage(const QPointF& position) const;
+    QRect inlineEditorRect(const QPointF& imagePos) const;
+    void beginTextAnnotation(const QPointF& imagePos);
+    void finishTextAnnotation(bool commit);
 
     QRectF annotationBounds(const Annotation& annotation) const;
     bool hitTest(const Annotation& annotation, const QPointF& position) const;
@@ -118,6 +122,10 @@ private:
     void triggerActionButton(ActionButton button);
 
     HoverTooltip* m_tooltip = nullptr;
+    InlineTextEdit* m_textEditor = nullptr;
+    Annotation m_textDraft;
+    bool m_textEditing = false;
+    bool m_finishingText = false;
     QPixmap m_source;
     QPixmap m_displayCache;
     QImage m_image;

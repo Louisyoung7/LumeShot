@@ -3,24 +3,29 @@
 #include "ui/common/theme.h"
 #include "ui/common/toolbaricons.h"
 
-#include <QColorDialog>
+#include <QCoreApplication>
 #include <QCursor>
+#include <QDialog>
 #include <QEvent>
+#include <QFocusEvent>
 #include <QFont>
 #include <QFontMetricsF>
+#include <QGridLayout>
 #include <QGuiApplication>
-#include <QInputDialog>
 #include <QKeyEvent>
 #include <QLineF>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPen>
+#include <QPlainTextEdit>
 #include <QPolygonF>
+#include <QPushButton>
 #include <QScreen>
 #include <QWheelEvent>
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace {
 constexpr int kMargin = 12;
@@ -175,6 +180,172 @@ QImage boxBlur(const QImage& source, int radius)
     return boxBlurPass(boxBlurPass(source, radius, true), radius, false);
 }
 
+class ColorPalettePopup : public QDialog {
+public:
+    explicit ColorPalettePopup(const QColor& current)
+        : QDialog(nullptr, Qt::Dialog | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint
+                              | Qt::X11BypassWindowManagerHint)
+        , m_current(current)
+    {
+        setWindowModality(Qt::ApplicationModal);
+        setFocusPolicy(Qt::StrongFocus);
+
+        m_palette = {
+            QColor("#ff4d4f"), QColor("#ff9f40"), QColor("#ffd84d"), QColor("#66d36e"),
+            QColor("#4dd0e1"), QColor("#3daeff"), QColor("#7a6cff"), QColor("#d16cff"),
+            QColor("#ffffff"), QColor("#b8bdc9"), QColor("#6b7280"), QColor("#000000")
+        };
+
+        auto* grid = new QGridLayout(this);
+        grid->setContentsMargins(8, kPaletteTitleHeight + 6, 8, 8);
+        grid->setSpacing(6);
+        for (int i = 0; i < m_palette.size(); ++i) {
+            auto* button = new QPushButton;
+            button->setFixedSize(QSize(26, 26));
+            button->setCursor(Qt::PointingHandCursor);
+            const QColor color = m_palette.at(i);
+            const QString border = color.name() == m_current.name() ? QStringLiteral("#ffffff")
+                                                                    : QStringLiteral("#3a3d48");
+            button->setStyleSheet(
+                QStringLiteral("QPushButton { background: %1; border: 2px solid %2; border-radius: 5px; }")
+                    .arg(color.name(), border));
+            grid->addWidget(button, i / 2, i % 2);
+            connect(button, &QPushButton::clicked, this, [this, color] {
+                m_selected = color;
+                accept();
+            });
+        }
+    }
+
+    QColor color() const { return m_selected.isValid() ? m_selected : m_current; }
+
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        Q_UNUSED(event)
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(24, 25, 32, 248));
+        painter.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 10, 10);
+        painter.setBrush(QColor(31, 33, 42, 255));
+        painter.drawRoundedRect(QRect(1, 1, width() - 2, kPaletteTitleHeight), 10, 10);
+        painter.fillRect(QRect(1, kPaletteTitleHeight - 8, width() - 2, 8), QColor(31, 33, 42));
+        painter.setPen(theme::textPrimary());
+        painter.drawText(QRect(8, 0, width() - 16, kPaletteTitleHeight), Qt::AlignCenter,
+                         QStringLiteral("颜色"));
+    }
+
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton
+            && QRect(0, 0, width(), kPaletteTitleHeight).contains(event->position().toPoint())) {
+            m_dragging = true;
+            m_dragOffset = event->globalPosition().toPoint() - frameGeometry().topLeft();
+            return;
+        }
+        QDialog::mousePressEvent(event);
+    }
+
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        if (m_dragging) {
+            move(event->globalPosition().toPoint() - m_dragOffset);
+            return;
+        }
+        QDialog::mouseMoveEvent(event);
+    }
+
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        if (m_dragging) {
+            m_dragging = false;
+            return;
+        }
+        QDialog::mouseReleaseEvent(event);
+    }
+
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if (event->key() == Qt::Key_Escape) {
+            reject();
+            return;
+        }
+        QDialog::keyPressEvent(event);
+    }
+
+    void showEvent(QShowEvent* event) override
+    {
+        QDialog::showEvent(event);
+        if (QCoreApplication* app = QCoreApplication::instance())
+            app->installEventFilter(this);
+        raise();
+        activateWindow();
+    }
+
+    void hideEvent(QHideEvent* event) override
+    {
+        if (QCoreApplication* app = QCoreApplication::instance())
+            app->removeEventFilter(this);
+        QDialog::hideEvent(event);
+    }
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::MouseButtonPress) {
+            const QPoint global = static_cast<QMouseEvent*>(event)->globalPosition().toPoint();
+            if (!frameGeometry().contains(global)) {
+                reject();
+                return true;
+            }
+        }
+        return QDialog::eventFilter(watched, event);
+    }
+
+private:
+    static constexpr int kPaletteTitleHeight = 20;
+
+    QVector<QColor> m_palette;
+    QColor m_current;
+    QColor m_selected;
+    bool m_dragging = false;
+    QPoint m_dragOffset;
+};
+
+void placeDialogNearCursor(QDialog* dialog)
+{
+    dialog->adjustSize();
+    const QPoint anchor = QCursor::pos();
+    QRect available;
+    if (QScreen* screen = QGuiApplication::screenAt(anchor))
+        available = screen->availableGeometry();
+    else if (QScreen* screen = QGuiApplication::primaryScreen())
+        available = screen->availableGeometry();
+
+    QPoint pos = anchor + QPoint(18, 18);
+    if (!available.isEmpty()) {
+        if (pos.x() + dialog->width() > available.right() - 4)
+            pos.setX(anchor.x() - dialog->width() - 18);
+        if (pos.y() + dialog->height() > available.bottom() - 4)
+            pos.setY(anchor.y() - dialog->height() - 18);
+        pos.setX(qBound(available.left() + 4, pos.x(),
+                        qMax(available.left() + 4, available.right() - dialog->width() - 4)));
+        pos.setY(qBound(available.top() + 4, pos.y(),
+                        qMax(available.top() + 4, available.bottom() - dialog->height() - 4)));
+    }
+    dialog->move(pos);
+}
+
+bool promptAnnotationColor(const QColor& current, QColor* result)
+{
+    ColorPalettePopup dialog(current);
+    placeDialogNearCursor(&dialog);
+    if (dialog.exec() != QDialog::Accepted)
+        return false;
+    *result = dialog.color();
+    return true;
+}
+
 void drawToolIcon(QPainter& painter, const QRect& area, AnnotationEditor::ToolButton button,
                   const QColor& color)
 {
@@ -281,6 +452,59 @@ void drawToolIcon(QPainter& painter, const QRect& area, AnnotationEditor::ToolBu
 
 } // namespace
 
+class InlineTextEdit : public QPlainTextEdit {
+public:
+    explicit InlineTextEdit(QWidget* parent = nullptr)
+        : QPlainTextEdit(parent)
+    {
+        setPlaceholderText(QStringLiteral("输入文字，Enter 完成"));
+        setFixedSize(QSize(230, 62));
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        setAttribute(Qt::WA_InputMethodEnabled, true);
+        setStyleSheet(QStringLiteral(
+            "QPlainTextEdit {"
+            "  background: rgba(20, 21, 27, 242);"
+            "  color: #f2f4f8;"
+            "  border: 1px solid #3daeff;"
+            "  border-radius: 6px;"
+            "  padding: 4px 6px;"
+            "  selection-background-color: #2a7fc4;"
+            "  selection-color: #ffffff;"
+            "}"));
+        QFont textFont = font();
+        textFont.setPixelSize(14);
+        setFont(textFont);
+    }
+
+    std::function<void()> commitRequested;
+    std::function<void()> cancelRequested;
+
+protected:
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if (event->key() == Qt::Key_Escape) {
+            if (cancelRequested)
+                cancelRequested();
+            return;
+        }
+        if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
+            && !(event->modifiers() & Qt::ShiftModifier)) {
+            if (commitRequested)
+                commitRequested();
+            return;
+        }
+        QPlainTextEdit::keyPressEvent(event);
+    }
+
+    void focusOutEvent(QFocusEvent* event) override
+    {
+        QPlainTextEdit::focusOutEvent(event);
+        if (commitRequested)
+            commitRequested();
+    }
+};
+
 AnnotationEditor::AnnotationEditor(const QPixmap& source, const QRect& available, QWidget* parent)
     : QWidget(parent)
     , m_source(source)
@@ -298,6 +522,10 @@ AnnotationEditor::AnnotationEditor(const QPixmap& source, const QRect& available
     setMouseTracking(true);
     setCursor(Qt::CrossCursor);
     m_tooltip = new HoverTooltip(this);
+    m_textEditor = new InlineTextEdit(this);
+    m_textEditor->hide();
+    m_textEditor->commitRequested = [this] { finishTextAnnotation(true); };
+    m_textEditor->cancelRequested = [this] { finishTextAnnotation(false); };
 
     const QSize logical = source.isNull()
                               ? QSize(1, 1)
@@ -478,6 +706,74 @@ QPointF AnnotationEditor::displayToImage(const QPointF& position) const
     const qreal y = (position.y() - image.top()) * m_image.height() / qreal(qMax(1, image.height()));
     return QPointF(qBound(0.0, x, qreal(qMax(0, m_image.width() - 1))),
                    qBound(0.0, y, qreal(qMax(0, m_image.height() - 1))));
+}
+
+QRect AnnotationEditor::inlineEditorRect(const QPointF& imagePos) const
+{
+    const QRect image = imageRect();
+    const QPointF display(
+        image.left() + imagePos.x() * image.width() / qreal(qMax(1, m_image.width())),
+        image.top() + imagePos.y() * image.height() / qreal(qMax(1, m_image.height())));
+    const QSize size(230, 62);
+    const QRect bounds = image.adjusted(-kFrame, -kFrame, kFrame, kFrame);
+    const int x = qBound(bounds.left(), qRound(display.x()),
+                         qMax(bounds.left(), bounds.right() - size.width() + 1));
+    const int y = qBound(bounds.top(), qRound(display.y()),
+                         qMax(bounds.top(), bounds.bottom() - size.height() + 1));
+    return QRect(QPoint(x, y), size);
+}
+
+void AnnotationEditor::beginTextAnnotation(const QPointF& imagePos)
+{
+    if (m_textEditing)
+        finishTextAnnotation(true);
+
+    m_textDraft = Annotation();
+    m_textDraft.tool = Tool::Text;
+    m_textDraft.color = m_color;
+    m_textDraft.width = m_widths.at(m_widthIndex);
+    const qreal logicalWidth = qreal(qMax(1, m_image.width())) / m_devicePixelRatio;
+    const qreal displayScale = qreal(imageRect().width()) / qMax(1.0, logicalWidth);
+    m_textDraft.fontSize = qBound(12, qRound(16.0 / qMax(0.05, displayScale)), 400);
+    m_textDraft.points.append(imagePos);
+
+    m_textEditor->clear();
+    m_textEditor->setGeometry(inlineEditorRect(imagePos));
+    m_textEditing = true;
+    m_textEditor->show();
+    m_textEditor->raise();
+    activateWindow();
+    m_textEditor->setFocus(Qt::MouseFocusReason);
+    m_tooltip->hideText();
+    update(imageRect());
+}
+
+void AnnotationEditor::finishTextAnnotation(bool commit)
+{
+    if (!m_textEditing || m_finishingText)
+        return;
+    m_finishingText = true;
+    m_textEditing = false;
+
+    const QString text = m_textEditor->toPlainText();
+    m_textEditor->hide();
+    m_textEditor->clear();
+
+    Annotation annotation = m_textDraft;
+    m_textDraft = Annotation();
+    if (commit && !text.trimmed().isEmpty()) {
+        annotation.text = text;
+        annotation.id = m_nextId++;
+        pushUndo();
+        m_annotations.append(annotation);
+        m_selectedIndex = m_annotations.size() - 1;
+    }
+
+    m_finishingText = false;
+    update(leftToolbarRect());
+    update(imageRect());
+    if (isVisible())
+        setFocus(Qt::OtherFocusReason);
 }
 
 QRectF AnnotationEditor::annotationBounds(const Annotation& annotation) const
@@ -839,6 +1135,8 @@ void AnnotationEditor::keyPressEvent(QKeyEvent* event)
 void AnnotationEditor::mousePressEvent(QMouseEvent* event)
 {
     const QPoint position = event->position().toPoint();
+    if (m_textEditing)
+        finishTextAnnotation(true);
 
     if (event->button() == Qt::RightButton) {
         if (m_drawing) {
@@ -852,9 +1150,11 @@ void AnnotationEditor::mousePressEvent(QMouseEvent* event)
         return;
     }
 
-    const bool onToolButton = toolButtonRect(ToolButton::Select).isValid() && leftToolbarRect().contains(position);
-    const bool onActionButton = actionButtonRect(ActionButton::Confirm).isValid()
-                                && actionToolbarRect().contains(position);
+    const ToolButton toolCandidate = toolButtonAt(position);
+    const bool onToolButton = leftToolbarRect().contains(position)
+                              && toolButtonRect(toolCandidate).contains(position);
+    const ActionButton actionCandidate = actionButtonAt(position);
+    const bool onActionButton = actionCandidate != ActionButton::None;
 
     if (event->button() == Qt::MiddleButton
         || (event->button() == Qt::LeftButton
@@ -1037,14 +1337,8 @@ void AnnotationEditor::mouseReleaseEvent(QMouseEvent* event)
     m_draft = Annotation();
 
     if (annotation.tool == Tool::Text) {
-        bool ok = false;
-        const QString text = QInputDialog::getMultiLineText(
-            this, QStringLiteral("文字标注"), QStringLiteral("输入标注文字："), QString(), &ok);
-        if (!ok || text.trimmed().isEmpty()) {
-            update(imageRect());
-            return;
-        }
-        annotation.text = text;
+        beginTextAnnotation(annotation.points.first());
+        return;
     } else if (annotation.points.size() >= 2) {
         const QPointF start = annotation.points.first();
         const QPointF end = annotation.points.last();
@@ -1073,6 +1367,8 @@ void AnnotationEditor::wheelEvent(QWheelEvent* event)
         event->ignore();
         return;
     }
+    if (m_textEditing)
+        finishTextAnnotation(true);
 
     const qreal target = qBound(kMinZoom, m_zoom * std::pow(1.1, delta / 120.0), kMaxZoom);
     if (qFuzzyCompare(target, m_zoom)) {
@@ -1102,6 +1398,8 @@ void AnnotationEditor::wheelEvent(QWheelEvent* event)
 void AnnotationEditor::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
+    raise();
+    activateWindow();
     setFocus(Qt::OtherFocusReason);
 }
 
@@ -1164,6 +1462,9 @@ void AnnotationEditor::deleteSelected()
 
 void AnnotationEditor::triggerToolButton(ToolButton button)
 {
+    if (m_textEditing)
+        finishTextAnnotation(true);
+
     switch (button) {
     case ToolButton::Select:
     case ToolButton::Pen:
@@ -1189,9 +1490,8 @@ void AnnotationEditor::triggerToolButton(ToolButton button)
         deleteSelected();
         return;
     case ToolButton::Color: {
-        const QColor chosen =
-            QColorDialog::getColor(m_color, this, QStringLiteral("选择标注颜色"));
-        if (chosen.isValid())
+        QColor chosen;
+        if (promptAnnotationColor(m_color, &chosen))
             m_color = chosen;
         break;
     }
@@ -1205,6 +1505,9 @@ void AnnotationEditor::triggerToolButton(ToolButton button)
 
 void AnnotationEditor::triggerActionButton(ActionButton button)
 {
+    if (m_textEditing && button != ActionButton::None)
+        finishTextAnnotation(button != ActionButton::Cancel);
+
     switch (button) {
     case ActionButton::Confirm:
         emit accepted(result());
