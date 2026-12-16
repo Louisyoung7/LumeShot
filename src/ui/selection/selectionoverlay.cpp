@@ -5,12 +5,14 @@
 #include "ui/common/theme.h"
 #include "ui/common/toolbaricons.h"
 
+#include <QEvent>
 #include <QFontMetrics>
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScreen>
+#include <QToolTip>
 
 namespace {
 constexpr int kMinimumSelection = 4;   // 小于该尺寸视为单击
@@ -187,6 +189,7 @@ void SelectionOverlay::mousePressEvent(QMouseEvent* event)
 void SelectionOverlay::mouseMoveEvent(QMouseEvent* event)
 {
     if (m_dragging) {
+        QToolTip::hideText();
         m_selection = QRect(m_origin, event->position().toPoint()).normalized().intersected(rect());
         update();
         return;
@@ -197,6 +200,15 @@ void SelectionOverlay::mouseMoveEvent(QMouseEvent* event)
         m_hoveredButton = hovered;
         setCursor(hovered == ToolButton::None ? Qt::CrossCursor : Qt::PointingHandCursor);
         update();
+    }
+
+    if (hovered != ToolButton::None) {
+        const QRect globalButton =
+            buttonRect(hovered).translated(mapToGlobal(QPoint(0, 0)));
+        QToolTip::showText(event->globalPosition().toPoint(), buttonTooltip(hovered), this,
+                           globalButton);
+    } else {
+        QToolTip::hideText();
     }
 }
 
@@ -272,6 +284,12 @@ void SelectionOverlay::hideEvent(QHideEvent* event)
     QWidget::hideEvent(event);
 }
 
+void SelectionOverlay::leaveEvent(QEvent* event)
+{
+    QToolTip::hideText();
+    QWidget::leaveEvent(event);
+}
+
 QRect SelectionOverlay::currentSelection() const
 {
     return m_selection.normalized().intersected(rect());
@@ -319,6 +337,26 @@ SelectionOverlay::ToolButton SelectionOverlay::buttonAt(const QPoint& position) 
             return button;
     }
     return ToolButton::None;
+}
+
+QString SelectionOverlay::buttonTooltip(ToolButton button) const
+{
+    switch (button) {
+    case ToolButton::Confirm:
+        return QStringLiteral("确认：完成截图，按设置复制和保存");
+    case ToolButton::Annotate:
+        return QStringLiteral("标注：进入编辑器，添加文字、箭头、圈选或遮盖");
+    case ToolButton::Save:
+        return QStringLiteral("保存：选择目录并保存截图 PNG");
+    case ToolButton::Pin:
+        return QStringLiteral("钉图：把截图固定在桌面顶层");
+    case ToolButton::LongShot:
+        return QStringLiteral("长截图：滚动采集并拼接成长图");
+    case ToolButton::Cancel:
+        return QStringLiteral("取消：退出框选");
+    default:
+        return {};
+    }
 }
 
 void SelectionOverlay::triggerButton(ToolButton button)

@@ -5,9 +5,11 @@
 #include <QHash>
 #include <QImage>
 #include <QPixmap>
+#include <QString>
 #include <QVector>
 #include <QWidget>
 
+class QEvent;
 class QKeyEvent;
 class QMouseEvent;
 class QPaintEvent;
@@ -69,6 +71,7 @@ protected:
     void mouseReleaseEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void showEvent(QShowEvent* event) override;
+    void leaveEvent(QEvent* event) override;
 
 private:
     struct Annotation {
@@ -91,6 +94,8 @@ private:
     QRect actionButtonRect(ActionButton button) const;
     ToolButton toolButtonAt(const QPoint& position) const;
     ActionButton actionButtonAt(const QPoint& position) const;
+    QString toolButtonTooltip(ToolButton button) const;
+    QString actionButtonTooltip(ActionButton button) const;
     QPointF displayToImage(const QPointF& position) const;
 
     QRectF annotationBounds(const Annotation& annotation) const;

@@ -5,6 +5,7 @@
 
 #include <QColorDialog>
 #include <QCursor>
+#include <QEvent>
 #include <QFont>
 #include <QFontMetricsF>
 #include <QGuiApplication>
@@ -16,6 +17,7 @@
 #include <QPen>
 #include <QPolygonF>
 #include <QScreen>
+#include <QToolTip>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -392,6 +394,61 @@ AnnotationEditor::ActionButton AnnotationEditor::actionButtonAt(const QPoint& po
             return button;
     }
     return ActionButton::None;
+}
+
+QString AnnotationEditor::toolButtonTooltip(ToolButton button) const
+{
+    switch (button) {
+    case ToolButton::Select:
+        return QStringLiteral("选择：点选标注后可拖动移动，按 Delete 删除");
+    case ToolButton::Pen:
+        return QStringLiteral("画笔：自由绘制线条");
+    case ToolButton::Highlighter:
+        return QStringLiteral("荧光笔：绘制半透明高亮");
+    case ToolButton::Line:
+        return QStringLiteral("直线：绘制两点之间的连接线");
+    case ToolButton::Arrow:
+        return QStringLiteral("箭头：指向需要强调的位置");
+    case ToolButton::Rectangle:
+        return QStringLiteral("矩形框：框出矩形区域");
+    case ToolButton::Ellipse:
+        return QStringLiteral("椭圆框：圈出不规则重点区域");
+    case ToolButton::Text:
+        return QStringLiteral("文字：在点击位置添加文字说明");
+    case ToolButton::Mosaic:
+        return QStringLiteral("马赛克：像素化遮盖敏感信息");
+    case ToolButton::Blur:
+        return QStringLiteral("模糊：虚化遮盖敏感信息");
+    case ToolButton::Solid:
+        return QStringLiteral("纯色遮盖：用所选颜色完全遮挡区域");
+    case ToolButton::Undo:
+        return QStringLiteral("撤销：取消上一步标注（Ctrl+Z）");
+    case ToolButton::Redo:
+        return QStringLiteral("重做：恢复已撤销的标注（Ctrl+Shift+Z）");
+    case ToolButton::Delete:
+        return QStringLiteral("删除：移除当前选中的标注（Delete）");
+    case ToolButton::Color:
+        return QStringLiteral("颜色：选择画笔、文字和遮盖的颜色");
+    case ToolButton::Width:
+        return QStringLiteral("粗细：切换标注线条宽度");
+    }
+    return {};
+}
+
+QString AnnotationEditor::actionButtonTooltip(ActionButton button) const
+{
+    switch (button) {
+    case ActionButton::Confirm:
+        return QStringLiteral("确认：完成标注并按设置复制/保存");
+    case ActionButton::Save:
+        return QStringLiteral("保存：选择目录并保存标注后的 PNG");
+    case ActionButton::Pin:
+        return QStringLiteral("钉图：把标注后的截图固定在桌面顶层");
+    case ActionButton::Cancel:
+        return QStringLiteral("取消：丢弃标注并关闭窗口");
+    default:
+        return {};
+    }
 }
 
 QPointF AnnotationEditor::displayToImage(const QPointF& position) const
@@ -832,11 +889,13 @@ void AnnotationEditor::mouseMoveEvent(QMouseEvent* event)
     const QPoint position = event->position().toPoint();
 
     if (m_windowDragging) {
+        QToolTip::hideText();
         move(event->globalPosition().toPoint() - m_windowDragOffset);
         return;
     }
 
     if ((m_moving || m_drawing) && imageRect().contains(position)) {
+        QToolTip::hideText();
         const QPointF imagePos = displayToImage(position);
         if (m_moving && m_selectedIndex >= 0) {
             const QPointF delta = imagePos - m_lastImagePos;
@@ -866,22 +925,36 @@ void AnnotationEditor::mouseMoveEvent(QMouseEvent* event)
         return;
     }
 
-    const ToolButton hoveredTool = leftToolbarRect().contains(position) ? toolButtonAt(position)
-                                                                        : ToolButton::Select;
+    const bool insideLeftToolbar = leftToolbarRect().contains(position);
+    const ToolButton hoveredTool = toolButtonAt(position);
+    const bool overToolButton = insideLeftToolbar && toolButtonRect(hoveredTool).contains(position);
     const ActionButton hoveredAction = actionToolbarRect().contains(position)
                                            ? actionButtonAt(position)
                                            : ActionButton::None;
-    const bool hasHoveredTool = leftToolbarRect().contains(position);
-    if (hasHoveredTool != m_hasHoveredTool || hoveredTool != m_hoveredTool
+    const bool overActionButton = hoveredAction != ActionButton::None;
+    if (overToolButton != m_hasHoveredTool || (overToolButton && hoveredTool != m_hoveredTool)
         || hoveredAction != m_hoveredAction) {
-        m_hasHoveredTool = hasHoveredTool;
+        m_hasHoveredTool = overToolButton;
         m_hoveredTool = hoveredTool;
         m_hoveredAction = hoveredAction;
-        const bool overButton = hasHoveredTool || hoveredAction != ActionButton::None;
+        const bool overButton = overToolButton || overActionButton;
         setCursor(overButton ? Qt::PointingHandCursor
                              : (imageRect().contains(position) ? Qt::CrossCursor
                                                                : Qt::OpenHandCursor));
         update();
+
+        const QPoint globalPos = event->globalPosition().toPoint();
+        if (overToolButton) {
+            const QRect globalButton = toolButtonRect(hoveredTool)
+                                           .translated(mapToGlobal(QPoint(0, 0)));
+            QToolTip::showText(globalPos, toolButtonTooltip(hoveredTool), this, globalButton);
+        } else if (overActionButton) {
+            const QRect globalButton = actionButtonRect(hoveredAction)
+                                           .translated(mapToGlobal(QPoint(0, 0)));
+            QToolTip::showText(globalPos, actionButtonTooltip(hoveredAction), this, globalButton);
+        } else {
+            QToolTip::hideText();
+        }
     }
 }
 
@@ -998,6 +1071,12 @@ void AnnotationEditor::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
     setFocus(Qt::OtherFocusReason);
+}
+
+void AnnotationEditor::leaveEvent(QEvent* event)
+{
+    QToolTip::hideText();
+    QWidget::leaveEvent(event);
 }
 
 void AnnotationEditor::pushUndo()

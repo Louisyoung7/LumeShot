@@ -3,7 +3,15 @@
 
 #include <QPixmap>
 #include <QRect>
+#include <QString>
 #include <QWidget>
+
+class QEvent;
+class QKeyEvent;
+class QMouseEvent;
+class QShowEvent;
+class QHideEvent;
+class QPaintEvent;
 
 class SelectionOverlay : public QWidget {
     Q_OBJECT
@@ -33,6 +41,7 @@ protected:
     void keyPressEvent(QKeyEvent* event) override;
     void showEvent(QShowEvent* event) override;
     void hideEvent(QHideEvent* event) override;
+    void leaveEvent(QEvent* event) override;
 
 private:
     enum class ToolButton {
@@ -49,6 +58,7 @@ private:
     QRect toolbarRect() const;
     QRect buttonRect(ToolButton button) const;
     ToolButton buttonAt(const QPoint& position) const;
+    QString buttonTooltip(ToolButton button) const;
     void triggerButton(ToolButton button);
     void confirmSelection();
 
