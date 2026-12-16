@@ -1,6 +1,8 @@
 // 模块 ui：界面层——全屏透明框选遮罩，选区旁带工具栏（确认 / 标注 / 保存 / 钉图 / 长截图 / 取消）。
 #pragma once
 
+#include "ui/common/hovertooltip.h"
+
 #include <QPixmap>
 #include <QRect>
 #include <QString>
@@ -62,6 +64,7 @@ private:
     void triggerButton(ToolButton button);
     void confirmSelection();
 
+    HoverTooltip* m_tooltip = nullptr;
     QPixmap m_desktop;
     QRect m_virtualGeometry;
     QPoint m_origin;

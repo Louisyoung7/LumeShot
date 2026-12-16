@@ -12,7 +12,6 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScreen>
-#include <QToolTip>
 
 namespace {
 constexpr int kMinimumSelection = 4;   // 小于该尺寸视为单击
@@ -39,6 +38,7 @@ SelectionOverlay::SelectionOverlay(const QPixmap& desktop, const QRect& virtualG
     setMouseTracking(true);
     setCursor(Qt::CrossCursor);
     setFocusPolicy(Qt::StrongFocus);
+    m_tooltip = new HoverTooltip(this);
     setGeometry(m_virtualGeometry);
 }
 
@@ -189,7 +189,7 @@ void SelectionOverlay::mousePressEvent(QMouseEvent* event)
 void SelectionOverlay::mouseMoveEvent(QMouseEvent* event)
 {
     if (m_dragging) {
-        QToolTip::hideText();
+        m_tooltip->hideText();
         m_selection = QRect(m_origin, event->position().toPoint()).normalized().intersected(rect());
         update();
         return;
@@ -202,14 +202,10 @@ void SelectionOverlay::mouseMoveEvent(QMouseEvent* event)
         update();
     }
 
-    if (hovered != ToolButton::None) {
-        const QRect globalButton =
-            buttonRect(hovered).translated(mapToGlobal(QPoint(0, 0)));
-        QToolTip::showText(event->globalPosition().toPoint(), buttonTooltip(hovered), this,
-                           globalButton);
-    } else {
-        QToolTip::hideText();
-    }
+    if (hovered != ToolButton::None)
+        m_tooltip->showText(event->globalPosition().toPoint(), buttonTooltip(hovered));
+    else
+        m_tooltip->hideText();
 }
 
 void SelectionOverlay::mouseReleaseEvent(QMouseEvent* event)
@@ -286,7 +282,7 @@ void SelectionOverlay::hideEvent(QHideEvent* event)
 
 void SelectionOverlay::leaveEvent(QEvent* event)
 {
-    QToolTip::hideText();
+    m_tooltip->hideText();
     QWidget::leaveEvent(event);
 }
 

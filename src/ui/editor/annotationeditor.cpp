@@ -17,7 +17,6 @@
 #include <QPen>
 #include <QPolygonF>
 #include <QScreen>
-#include <QToolTip>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -297,8 +296,7 @@ AnnotationEditor::AnnotationEditor(const QPixmap& source, const QRect& available
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     setCursor(Qt::CrossCursor);
-    setToolTip(QStringLiteral(
-        "滚轮缩放；Alt+拖动或拖动边框移动窗口；Ctrl+Z 撤销；Esc 取消；Enter 确认"));
+    m_tooltip = new HoverTooltip(this);
 
     const QSize logical = source.isNull()
                               ? QSize(1, 1)
@@ -889,13 +887,13 @@ void AnnotationEditor::mouseMoveEvent(QMouseEvent* event)
     const QPoint position = event->position().toPoint();
 
     if (m_windowDragging) {
-        QToolTip::hideText();
+        m_tooltip->hideText();
         move(event->globalPosition().toPoint() - m_windowDragOffset);
         return;
     }
 
     if ((m_moving || m_drawing) && imageRect().contains(position)) {
-        QToolTip::hideText();
+        m_tooltip->hideText();
         const QPointF imagePos = displayToImage(position);
         if (m_moving && m_selectedIndex >= 0) {
             const QPointF delta = imagePos - m_lastImagePos;
@@ -942,20 +940,15 @@ void AnnotationEditor::mouseMoveEvent(QMouseEvent* event)
                              : (imageRect().contains(position) ? Qt::CrossCursor
                                                                : Qt::OpenHandCursor));
         update();
-
-        const QPoint globalPos = event->globalPosition().toPoint();
-        if (overToolButton) {
-            const QRect globalButton = toolButtonRect(hoveredTool)
-                                           .translated(mapToGlobal(QPoint(0, 0)));
-            QToolTip::showText(globalPos, toolButtonTooltip(hoveredTool), this, globalButton);
-        } else if (overActionButton) {
-            const QRect globalButton = actionButtonRect(hoveredAction)
-                                           .translated(mapToGlobal(QPoint(0, 0)));
-            QToolTip::showText(globalPos, actionButtonTooltip(hoveredAction), this, globalButton);
-        } else {
-            QToolTip::hideText();
-        }
     }
+
+    const QPoint globalPos = event->globalPosition().toPoint();
+    if (overToolButton)
+        m_tooltip->showText(globalPos, toolButtonTooltip(hoveredTool));
+    else if (overActionButton)
+        m_tooltip->showText(globalPos, actionButtonTooltip(hoveredAction));
+    else
+        m_tooltip->hideText();
 }
 
 void AnnotationEditor::mouseReleaseEvent(QMouseEvent* event)
@@ -1075,7 +1068,7 @@ void AnnotationEditor::showEvent(QShowEvent* event)
 
 void AnnotationEditor::leaveEvent(QEvent* event)
 {
-    QToolTip::hideText();
+    m_tooltip->hideText();
     QWidget::leaveEvent(event);
 }
 

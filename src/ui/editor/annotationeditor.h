@@ -1,6 +1,8 @@
 // 模块 ui：截图标注编辑器——普通截图与长截图共用的绘制、查看和导出窗口。
 #pragma once
 
+#include "ui/common/hovertooltip.h"
+
 #include <QColor>
 #include <QHash>
 #include <QImage>
@@ -112,6 +114,7 @@ private:
     void triggerToolButton(ToolButton button);
     void triggerActionButton(ActionButton button);
 
+    HoverTooltip* m_tooltip = nullptr;
     QPixmap m_source;
     QImage m_image;
     qreal m_devicePixelRatio = 1.0;
