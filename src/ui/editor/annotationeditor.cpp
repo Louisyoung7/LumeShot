@@ -21,6 +21,7 @@
 #include <QPolygonF>
 #include <QPushButton>
 #include <QScreen>
+#include <QStringList>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -450,6 +451,40 @@ void drawToolIcon(QPainter& painter, const QRect& area, AnnotationEditor::ToolBu
     }
 }
 
+constexpr qreal kTextPadXRatio = 0.375;
+constexpr qreal kTextPadYRatio = 0.25;
+constexpr qreal kInlineTextLeftPad = 6.0;
+constexpr qreal kInlineTextTopPad = 4.0;
+
+QFont textAnnotationFont(int fontSize, qreal devicePixelRatio)
+{
+    QFont font;
+    font.setPixelSize(qMax(1, qRound(fontSize * devicePixelRatio)));
+    font.setWeight(QFont::DemiBold);
+    return font;
+}
+
+qreal textAnnotationPadX(const QFont& font)
+{
+    return qMax(2.0, font.pixelSize() * kTextPadXRatio);
+}
+
+qreal textAnnotationPadY(const QFont& font)
+{
+    return qMax(1.5, font.pixelSize() * kTextPadYRatio);
+}
+
+QSizeF textAnnotationContentSize(const QFont& font, const QStringList& lines)
+{
+    const QFontMetricsF metrics(font);
+    qreal width = 0;
+    for (const QString& line : lines)
+        width = qMax(width, metrics.horizontalAdvance(line));
+    const qreal height = metrics.ascent() + metrics.descent()
+                         + (qMax(1, lines.size()) - 1) * metrics.lineSpacing();
+    return QSizeF(width, height);
+}
+
 } // namespace
 
 class InlineTextEdit : public QPlainTextEdit {
@@ -462,19 +497,25 @@ public:
         setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
         setAttribute(Qt::WA_InputMethodEnabled, true);
+        QFont textFont = font();
+        textFont.setPixelSize(16);
+        textFont.setWeight(QFont::DemiBold);
+        setFont(textFont);
+        setTextColor(QColor(0xf2, 0xf4, 0xf8));
+    }
+
+    void setTextColor(const QColor& color)
+    {
         setStyleSheet(QStringLiteral(
             "QPlainTextEdit {"
-            "  background: rgba(20, 21, 27, 242);"
-            "  color: #f2f4f8;"
+            "  background: rgba(8, 9, 12, 190);"
+            "  color: %1;"
             "  border: 1px solid #3daeff;"
-            "  border-radius: 6px;"
-            "  padding: 4px 6px;"
+            "  border-radius: 4px;"
+            "  padding: 3px 5px;"
             "  selection-background-color: #2a7fc4;"
             "  selection-color: #ffffff;"
-            "}"));
-        QFont textFont = font();
-        textFont.setPixelSize(14);
-        setFont(textFont);
+            "}").arg(color.name()));
     }
 
     std::function<void()> commitRequested;
@@ -712,8 +753,10 @@ QRect AnnotationEditor::inlineEditorRect(const QPointF& imagePos) const
 {
     const QRect image = imageRect();
     const QPointF display(
-        image.left() + imagePos.x() * image.width() / qreal(qMax(1, m_image.width())),
-        image.top() + imagePos.y() * image.height() / qreal(qMax(1, m_image.height())));
+        image.left() + imagePos.x() * image.width() / qreal(qMax(1, m_image.width()))
+            - kInlineTextLeftPad,
+        image.top() + imagePos.y() * image.height() / qreal(qMax(1, m_image.height()))
+            - kInlineTextTopPad);
     const QSize size(230, 62);
     const QRect bounds = image.adjusted(-kFrame, -kFrame, kFrame, kFrame);
     const int x = qBound(bounds.left(), qRound(display.x()),
@@ -734,10 +777,11 @@ void AnnotationEditor::beginTextAnnotation(const QPointF& imagePos)
     m_textDraft.width = m_widths.at(m_widthIndex);
     const qreal logicalWidth = qreal(qMax(1, m_image.width())) / m_devicePixelRatio;
     const qreal displayScale = qreal(imageRect().width()) / qMax(1.0, logicalWidth);
-    m_textDraft.fontSize = qBound(12, qRound(16.0 / qMax(0.05, displayScale)), 400);
+    m_textDraft.fontSize = qBound(1, qRound(16.0 / qMax(0.05, displayScale)), 2000);
     m_textDraft.points.append(imagePos);
 
     m_textEditor->clear();
+    m_textEditor->setTextColor(m_color);
     m_textEditor->setGeometry(inlineEditorRect(imagePos));
     m_textEditing = true;
     m_textEditor->show();
@@ -782,10 +826,12 @@ QRectF AnnotationEditor::annotationBounds(const Annotation& annotation) const
         return {};
 
     if (annotation.tool == Tool::Text) {
-        QFont font;
-        font.setPixelSize(qMax(1, qRound(annotation.fontSize * m_devicePixelRatio)));
-        const QRectF text = QFontMetricsF(font).boundingRect(annotation.text);
-        return text.translated(annotation.points.first()).adjusted(-4, -4, 8, 8);
+        const QFont font = textAnnotationFont(annotation.fontSize, m_devicePixelRatio);
+        const QStringList lines = annotation.text.split(QLatin1Char('\n'));
+        const QRectF content(annotation.points.first(), textAnnotationContentSize(font, lines));
+        const QRectF box = content.adjusted(-textAnnotationPadX(font), -textAnnotationPadY(font),
+                                            textAnnotationPadX(font), textAnnotationPadY(font));
+        return box.adjusted(-1, -1, 1, 1);
     }
 
     QRectF bounds;
@@ -903,20 +949,25 @@ void AnnotationEditor::drawOneAnnotation(QPainter& painter, const Annotation& an
             painter.drawEllipse(normalizedRect(annotation.points));
         break;
     case Tool::Text: {
-        QFont font;
-        font.setPixelSize(qMax(1, qRound(annotation.fontSize * m_devicePixelRatio)));
-        font.setWeight(QFont::DemiBold);
-        QFontMetricsF metrics(font);
-        const QRectF textRect = metrics.boundingRect(annotation.text)
-                                    .translated(annotation.points.first())
-                                    .adjusted(-4, -3, 8, 5);
+        const QFont font = textAnnotationFont(annotation.fontSize, m_devicePixelRatio);
+        const QFontMetricsF metrics(font);
+        const QStringList lines = annotation.text.split(QLatin1Char('\n'));
+        const QPointF origin = annotation.points.first();
+        const QSizeF contentSize = textAnnotationContentSize(font, lines);
+        const QRectF boxRect = QRectF(origin, contentSize)
+                                   .adjusted(-textAnnotationPadX(font), -textAnnotationPadY(font),
+                                             textAnnotationPadX(font), textAnnotationPadY(font));
         painter.setPen(Qt::NoPen);
         painter.setBrush(QColor(8, 9, 12, 190));
-        painter.drawRoundedRect(textRect, 4, 4);
+        painter.drawRoundedRect(boxRect, qMax(2.0, font.pixelSize() * 0.25),
+                                qMax(2.0, font.pixelSize() * 0.25));
         painter.setPen(annotation.color);
         painter.setBrush(Qt::NoBrush);
         painter.setFont(font);
-        painter.drawText(annotation.points.first() + QPointF(2, metrics.ascent()), annotation.text);
+        for (int i = 0; i < lines.size(); ++i) {
+            const qreal baseline = origin.y() + metrics.ascent() + i * metrics.lineSpacing();
+            painter.drawText(QPointF(origin.x(), baseline), lines.at(i));
+        }
         break;
     }
     case Tool::Mosaic:
