@@ -32,6 +32,7 @@ constexpr int kButtonGap = 4;
 constexpr int kPad = 6;
 constexpr int kColumns = 2;
 constexpr int kMaxUndo = 40;
+constexpr qint64 kCanvasUpdateIntervalMs = 16; // 约 60fps，合并过密的鼠标移动重绘
 constexpr qreal kMinZoom = 0.1;
 constexpr qreal kMaxZoom = 8.0;
 constexpr qreal kMaxWidthRatio = 0.68;
@@ -313,6 +314,7 @@ AnnotationEditor::AnnotationEditor(const QPixmap& source, const QRect& available
     m_baseSize.setHeight(qMax(1, m_baseSize.height()));
     m_displaySize = m_baseSize;
     applyDisplaySize();
+    rebuildDisplayCache();
 }
 
 void AnnotationEditor::applyDisplaySize()
@@ -324,12 +326,32 @@ void AnnotationEditor::applyDisplaySize()
     setFixedSize(width, contentHeight + 2 * kMargin);
 }
 
+void AnnotationEditor::rebuildDisplayCache()
+{
+    m_displayCache = QPixmap(m_displaySize);
+    m_displayCache.fill(Qt::transparent);
+
+    QPainter painter(&m_displayCache);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    painter.drawPixmap(QRect(QPoint(0, 0), m_displaySize), m_source,
+                       QRectF(0, 0, m_image.width(), m_image.height()));
+    painter.end();
+}
+
+void AnnotationEditor::requestCanvasUpdate()
+{
+    if (!m_updateThrottle.isValid() || m_updateThrottle.hasExpired(kCanvasUpdateIntervalMs)) {
+        update(imageRect());
+        m_updateThrottle.restart();
+    }
+}
+
 QPixmap AnnotationEditor::result() const
 {
     QImage output = m_image.copy();
     QPainter painter(&output);
     painter.setRenderHint(QPainter::Antialiasing);
-    drawAnnotations(painter, false);
+    drawAnnotations(painter, false, false);
     painter.end();
 
     QPixmap pixmap = QPixmap::fromImage(output);
@@ -606,6 +628,13 @@ void AnnotationEditor::drawOneAnnotation(QPainter& painter, const Annotation& an
         if (annotation.points.size() < 2)
             break;
         const QRectF rect = normalizedRect(annotation.points);
+        if (annotation.id < 0) {
+            // 草稿阶段只画廉价预览，松手提交后再做真正的像素级遮盖。
+            painter.setPen(QPen(QColor(255, 255, 255, 170), 2, Qt::DashLine));
+            painter.setBrush(QColor(120, 120, 120, 130));
+            painter.drawRect(rect);
+            break;
+        }
         const QImage effect = buildRedaction(annotation);
         if (!effect.isNull())
             painter.drawImage(rect, effect, QRectF(0, 0, effect.width(), effect.height()));
@@ -621,10 +650,15 @@ void AnnotationEditor::drawOneAnnotation(QPainter& painter, const Annotation& an
     }
 }
 
-void AnnotationEditor::drawAnnotations(QPainter& painter, bool includeSelection) const
+void AnnotationEditor::drawAnnotations(QPainter& painter, bool includeSelection,
+                                       bool includeDraft) const
 {
     for (const Annotation& annotation : m_annotations)
         drawOneAnnotation(painter, annotation);
+
+    if (includeDraft && !m_draft.points.isEmpty()
+        && !(m_draft.tool == Tool::Text && m_draft.text.isEmpty()))
+        drawOneAnnotation(painter, m_draft);
 
     if (includeSelection && m_selectedIndex >= 0 && m_selectedIndex < m_annotations.size()) {
         const QRectF bounds = annotationBounds(m_annotations.at(m_selectedIndex));
@@ -675,13 +709,13 @@ void AnnotationEditor::paintEvent(QPaintEvent* event)
     theme::paintSoftShadow(painter, QRectF(frame), kFrame + 2, kMargin, 140);
     painter.fillRect(frame, QColor(8, 9, 12, 190));
     painter.fillRect(frame.adjusted(kEdge, kEdge, -kEdge, -kEdge), theme::accent());
-    painter.drawPixmap(QRectF(image), m_source, QRectF(0, 0, m_image.width(), m_image.height()));
+    painter.drawPixmap(image.topLeft(), m_displayCache);
 
     painter.save();
     painter.translate(image.topLeft());
     painter.scale(image.width() / qreal(qMax(1, m_image.width())),
                   image.height() / qreal(qMax(1, m_image.height())));
-    drawAnnotations(painter, true);
+    drawAnnotations(painter, true, true);
     painter.restore();
 
     const QRect leftBar = leftToolbarRect();
@@ -810,7 +844,7 @@ void AnnotationEditor::mousePressEvent(QMouseEvent* event)
         if (m_drawing) {
             m_drawing = false;
             m_draft = Annotation();
-            update();
+            update(imageRect());
         } else {
             emit canceled();
             close();
@@ -838,13 +872,13 @@ void AnnotationEditor::mousePressEvent(QMouseEvent* event)
     if (onToolButton) {
         m_hasPressedTool = true;
         m_pressedTool = toolButtonAt(position);
-        update();
+        update(leftToolbarRect());
         return;
     }
     if (onActionButton) {
         m_hasPressedAction = true;
         m_pressedAction = actionButtonAt(position);
-        update();
+        update(actionToolbarRect());
         return;
     }
     if (!imageRect().contains(position))
@@ -865,7 +899,7 @@ void AnnotationEditor::mousePressEvent(QMouseEvent* event)
             m_beforeChange = m_annotations;
             m_lastImagePos = imagePos;
         }
-        update();
+        update(imageRect());
         return;
     }
 
@@ -879,7 +913,8 @@ void AnnotationEditor::mousePressEvent(QMouseEvent* event)
         draft.points.append(imagePos);
     m_draft = draft;
     m_drawing = true;
-    update();
+    m_updateThrottle.restart();
+    update(imageRect());
 }
 
 void AnnotationEditor::mouseMoveEvent(QMouseEvent* event)
@@ -903,21 +938,23 @@ void AnnotationEditor::mouseMoveEvent(QMouseEvent* event)
                     point += delta;
                 m_lastImagePos = imagePos;
                 m_moved = true;
-                update();
+                requestCanvasUpdate();
             }
             return;
         }
         if (m_drawing) {
             if (m_tool == Tool::Pen || m_tool == Tool::Highlighter) {
                 const QPointF last = m_draft.points.last();
-                if (std::hypot(imagePos.x() - last.x(), imagePos.y() - last.y())
-                    >= qMax(1.0, m_devicePixelRatio)) {
+                const qreal displayScale =
+                    qreal(imageRect().width()) / qreal(qMax(1, m_image.width()));
+                const qreal step = qMax(1.0, 1.5 / qMax(0.0001, displayScale));
+                if (std::hypot(imagePos.x() - last.x(), imagePos.y() - last.y()) >= step) {
                     m_draft.points.append(imagePos);
-                    update();
+                    requestCanvasUpdate();
                 }
             } else if (m_draft.points.size() >= 2) {
                 m_draft.points[1] = imagePos;
-                update();
+                requestCanvasUpdate();
             }
         }
         return;
@@ -939,7 +976,8 @@ void AnnotationEditor::mouseMoveEvent(QMouseEvent* event)
         setCursor(overButton ? Qt::PointingHandCursor
                              : (imageRect().contains(position) ? Qt::CrossCursor
                                                                : Qt::OpenHandCursor));
-        update();
+        update(leftToolbarRect());
+        update(actionToolbarRect());
     }
 
     const QPoint globalPos = event->globalPosition().toPoint();
@@ -967,7 +1005,7 @@ void AnnotationEditor::mouseReleaseEvent(QMouseEvent* event)
         if (toolButtonAt(position) == pressed && leftToolbarRect().contains(position))
             triggerToolButton(pressed);
         else
-            update();
+            update(leftToolbarRect());
         return;
     }
 
@@ -977,7 +1015,7 @@ void AnnotationEditor::mouseReleaseEvent(QMouseEvent* event)
         if (actionButtonAt(position) == pressed && actionToolbarRect().contains(position))
             triggerActionButton(pressed);
         else
-            update();
+            update(actionToolbarRect());
         return;
     }
 
@@ -1003,7 +1041,7 @@ void AnnotationEditor::mouseReleaseEvent(QMouseEvent* event)
         const QString text = QInputDialog::getMultiLineText(
             this, QStringLiteral("文字标注"), QStringLiteral("输入标注文字："), QString(), &ok);
         if (!ok || text.trimmed().isEmpty()) {
-            update();
+            update(imageRect());
             return;
         }
         annotation.text = text;
@@ -1012,11 +1050,11 @@ void AnnotationEditor::mouseReleaseEvent(QMouseEvent* event)
         const QPointF end = annotation.points.last();
         if (std::hypot(end.x() - start.x(), end.y() - start.y())
             < 3.0 * m_devicePixelRatio) {
-            update();
+            update(imageRect());
             return;
         }
     } else {
-        update();
+        update(imageRect());
         return;
     }
 
@@ -1025,7 +1063,7 @@ void AnnotationEditor::mouseReleaseEvent(QMouseEvent* event)
     m_annotations.append(annotation);
     m_selectedIndex = m_annotations.size() - 1;
     m_effectCache.remove(annotation.id);
-    update();
+    update(imageRect());
 }
 
 void AnnotationEditor::wheelEvent(QWheelEvent* event)
@@ -1053,6 +1091,7 @@ void AnnotationEditor::wheelEvent(QWheelEvent* event)
     m_displaySize.setWidth(qMax(1, m_displaySize.width()));
     m_displaySize.setHeight(qMax(1, m_displaySize.height()));
     applyDisplaySize();
+    rebuildDisplayCache();
 
     const QPointF newLocal(image.left() + anchorX * m_displaySize.width(),
                            image.top() + anchorY * m_displaySize.height());
@@ -1083,7 +1122,8 @@ void AnnotationEditor::pushUndoSnapshot(const QVector<Annotation>& snapshot)
     if (m_undoStack.size() > kMaxUndo)
         m_undoStack.remove(0, m_undoStack.size() - kMaxUndo);
     m_redoStack.clear();
-    update();
+    update(leftToolbarRect());
+    update(imageRect());
 }
 
 void AnnotationEditor::undo()
@@ -1094,7 +1134,8 @@ void AnnotationEditor::undo()
     m_annotations = m_undoStack.takeLast();
     m_effectCache.clear();
     m_selectedIndex = -1;
-    update();
+    update(leftToolbarRect());
+    update(imageRect());
 }
 
 void AnnotationEditor::redo()
@@ -1105,7 +1146,8 @@ void AnnotationEditor::redo()
     m_annotations = m_redoStack.takeLast();
     m_effectCache.clear();
     m_selectedIndex = -1;
-    update();
+    update(leftToolbarRect());
+    update(imageRect());
 }
 
 void AnnotationEditor::deleteSelected()
@@ -1116,7 +1158,8 @@ void AnnotationEditor::deleteSelected()
     m_annotations.removeAt(m_selectedIndex);
     m_effectCache.clear();
     m_selectedIndex = -1;
-    update();
+    update(leftToolbarRect());
+    update(imageRect());
 }
 
 void AnnotationEditor::triggerToolButton(ToolButton button)
@@ -1156,7 +1199,8 @@ void AnnotationEditor::triggerToolButton(ToolButton button)
         m_widthIndex = (m_widthIndex + 1) % m_widths.size();
         break;
     }
-    update();
+    update(leftToolbarRect());
+    update(imageRect());
 }
 
 void AnnotationEditor::triggerActionButton(ActionButton button)

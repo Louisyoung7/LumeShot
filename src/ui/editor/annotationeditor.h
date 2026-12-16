@@ -4,6 +4,7 @@
 #include "ui/common/hovertooltip.h"
 
 #include <QColor>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QImage>
 #include <QPixmap>
@@ -89,6 +90,8 @@ private:
     enum class ActionButton { None = -1, Confirm = 0, Save = 1, Pin = 2, Cancel = 3 };
 
     void applyDisplaySize();
+    void rebuildDisplayCache();
+    void requestCanvasUpdate();
     QRect imageRect() const;
     QRect leftToolbarRect() const;
     QRect actionToolbarRect() const;
@@ -102,7 +105,7 @@ private:
 
     QRectF annotationBounds(const Annotation& annotation) const;
     bool hitTest(const Annotation& annotation, const QPointF& position) const;
-    void drawAnnotations(QPainter& painter, bool includeSelection) const;
+    void drawAnnotations(QPainter& painter, bool includeSelection, bool includeDraft) const;
     void drawOneAnnotation(QPainter& painter, const Annotation& annotation) const;
     QImage buildRedaction(const Annotation& annotation) const;
 
@@ -116,7 +119,9 @@ private:
 
     HoverTooltip* m_tooltip = nullptr;
     QPixmap m_source;
+    QPixmap m_displayCache;
     QImage m_image;
+    QElapsedTimer m_updateThrottle;
     qreal m_devicePixelRatio = 1.0;
 
     QSize m_baseSize;
