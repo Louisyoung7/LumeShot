@@ -97,8 +97,8 @@ void SelectionOverlay::paintEvent(QPaintEvent* event)
     theme::paintSoftShadow(painter, QRectF(bar), 12, 10);
     theme::paintGlassPanel(painter, QRectF(bar), 12);
 
-    for (ToolButton button : {ToolButton::Confirm, ToolButton::Save, ToolButton::Pin,
-                              ToolButton::LongShot, ToolButton::Cancel}) {
+    for (ToolButton button : {ToolButton::Confirm, ToolButton::Annotate, ToolButton::Save,
+                              ToolButton::Pin, ToolButton::LongShot, ToolButton::Cancel}) {
         const QRect area = buttonRect(button);
         const QRectF face = QRectF(area).adjusted(1, 1, -1, -1);
         const bool pressed = m_pressedButton == button;
@@ -119,6 +119,9 @@ void SelectionOverlay::paintEvent(QPaintEvent* event)
         case ToolButton::Confirm:
             iconColor = Qt::white;
             break;
+        case ToolButton::Annotate:
+            iconColor = theme::accent();
+            break;
         case ToolButton::Pin:
             iconColor = theme::accent();
             break;
@@ -135,6 +138,9 @@ void SelectionOverlay::paintEvent(QPaintEvent* event)
         switch (button) {
         case ToolButton::Confirm:
             toolbaricons::drawCheckIcon(painter, area, iconColor);
+            break;
+        case ToolButton::Annotate:
+            toolbaricons::drawAnnotateIcon(painter, area, iconColor);
             break;
         case ToolButton::Save:
             toolbaricons::drawSaveIcon(painter, area, iconColor);
@@ -278,7 +284,7 @@ QRect SelectionOverlay::toolbarRect() const
         return {};
 
     const int toolbarWidth = kButtonSize + kToolbarPadding * 2;
-    const int toolbarHeight = kButtonSize * 5 + kButtonGap * 4 + kToolbarPadding * 2;
+    const int toolbarHeight = kButtonSize * 6 + kButtonGap * 5 + kToolbarPadding * 2;
 
     // 优先放在选区右侧，右侧放不下就翻到左侧
     int x = selection.right() + kToolbarOffset;
@@ -307,8 +313,8 @@ SelectionOverlay::ToolButton SelectionOverlay::buttonAt(const QPoint& position) 
 {
     if (m_dragging || currentSelection().isEmpty())
         return ToolButton::None;
-    for (ToolButton button : {ToolButton::Confirm, ToolButton::Save, ToolButton::Pin,
-                              ToolButton::LongShot, ToolButton::Cancel}) {
+    for (ToolButton button : {ToolButton::Confirm, ToolButton::Annotate, ToolButton::Save,
+                              ToolButton::Pin, ToolButton::LongShot, ToolButton::Cancel}) {
         if (buttonRect(button).contains(position))
             return button;
     }
@@ -321,6 +327,18 @@ void SelectionOverlay::triggerButton(ToolButton button)
     case ToolButton::Confirm:
         confirmSelection();
         break;
+    case ToolButton::Annotate: {
+        const QRect selection = currentSelection();
+        if (selection.isEmpty()) {
+            emit canceled();
+            close();
+            break;
+        }
+        const QPixmap capture = ScreenCapture::crop(m_desktop, selection);
+        close();
+        emit annotationRequested(capture);
+        break;
+    }
     case ToolButton::Save: {
         const QRect selection = currentSelection();
         if (selection.isEmpty()) {

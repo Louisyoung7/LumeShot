@@ -69,4 +69,15 @@ inline void drawCrossIcon(QPainter& painter, const QRect& area, const QColor& co
     painter.drawLine(center + QPointF(-5, 5), center + QPointF(5, -5));
 }
 
+inline void drawAnnotateIcon(QPainter& painter, const QRect& area, const QColor& color)
+{
+    prepareIconPen(painter, color);
+    const QPointF center = area.center();
+    // 斜置铅笔：笔身 + 尖端 + 尾部横线
+    painter.drawLine(center + QPointF(-5, 5), center + QPointF(5, -5));
+    painter.drawLine(center + QPointF(2, -8), center + QPointF(8, -2));
+    painter.drawLine(center + QPointF(-6, 7), center + QPointF(-5, 5));
+    painter.drawLine(center + QPointF(-5, 5), center + QPointF(-3, 6));
+}
+
 } // namespace toolbaricons

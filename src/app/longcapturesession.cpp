@@ -202,26 +202,29 @@ void LongCaptureSession::showPreview(const QImage& image)
                            qMax(available.top(), available.bottom() - geometry.height() + 1)));
     preview->move(geometry.topLeft());
 
-    connect(preview, &LongCapturePreview::accepted, this, [this, image] {
-        m_active = false;
-        emit finished(image, m_region);
-    });
-    connect(preview, &LongCapturePreview::saveRequested, this, [this, image] {
-        m_active = false;
-        emit saveRequested(image);
-    });
-    connect(preview, &LongCapturePreview::pinRequested, this, [this, image, preview] {
-        m_active = false;
-        // 用户可能已把预览拖到另一块屏，钉图应跟随预览当前所在屏
-        QScreen* targetScreen = QGuiApplication::screenAt(preview->frameGeometry().center());
-        if (!targetScreen)
-            targetScreen = QGuiApplication::screenAt(m_region.topLeft());
-        if (!targetScreen)
-            targetScreen = QGuiApplication::primaryScreen();
-        const QRect targetAvailable = targetScreen ? targetScreen->availableGeometry()
-                                                   : ScreenCapture::virtualGeometry();
-        pinImage(image, preview->frameGeometry().topLeft(), targetAvailable);
-    });
+    connect(preview, &LongCapturePreview::accepted, this,
+            [this](const QPixmap& result) {
+                m_active = false;
+                emit finished(result.toImage(), m_region);
+            });
+    connect(preview, &LongCapturePreview::saveRequested, this,
+            [this](const QPixmap& result) {
+                m_active = false;
+                emit saveRequested(result.toImage());
+            });
+    connect(preview, &LongCapturePreview::pinRequested, this,
+            [this, preview](const QPixmap& result) {
+                m_active = false;
+                // 用户可能已把预览拖到另一块屏，钉图应跟随预览当前所在屏
+                QScreen* targetScreen = QGuiApplication::screenAt(preview->frameGeometry().center());
+                if (!targetScreen)
+                    targetScreen = QGuiApplication::screenAt(m_region.topLeft());
+                if (!targetScreen)
+                    targetScreen = QGuiApplication::primaryScreen();
+                const QRect targetAvailable = targetScreen ? targetScreen->availableGeometry()
+                                                           : ScreenCapture::virtualGeometry();
+                pinImage(result.toImage(), preview->frameGeometry().topLeft(), targetAvailable);
+            });
     connect(preview, &LongCapturePreview::canceled, this, [this] {
         m_active = false;
         emit canceled();

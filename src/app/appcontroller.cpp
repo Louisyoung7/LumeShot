@@ -5,6 +5,7 @@
 #include "output/screenshotoutput.h"
 #include "platform/autostart.h"
 #include "platform/globalhotkey.h"
+#include "ui/editor/annotationeditor.h"
 #include "ui/pin/pinwindow.h"
 #include "ui/selection/selectionoverlay.h"
 #include "ui/settings/settingsdialog.h"
@@ -12,14 +13,17 @@
 #include "update/updatechecker.h"
 #include "update/updateinstaller.h"
 
+#include <QCursor>
 #include <QDebug>
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDir>
 #include <QFileDialog>
+#include <QGuiApplication>
 #include <QImage>
 #include <QMessageBox>
 #include <QPixmap>
+#include <QScreen>
 #include <QTimer>
 #include <QUrl>
 
@@ -106,6 +110,10 @@ void AppController::captureRegion()
     connect(m_overlay, &SelectionOverlay::regionSelected, this, [this](const QPixmap& capture) {
         m_output->deliver(capture, QStringLiteral("区域截图"));
     });
+    connect(m_overlay, &SelectionOverlay::annotationRequested, this,
+            [this](const QPixmap& capture) {
+                openAnnotationEditor(capture, QStringLiteral("区域截图"));
+            });
     connect(m_overlay, &SelectionOverlay::pinRequested, this,
             [this](const QPixmap& capture, const QPoint& position) {
                 auto* pin = new PinWindow(capture);
@@ -125,6 +133,43 @@ void AppController::captureRegion()
         m_overlay = nullptr;
     });
     m_overlay->show();
+}
+
+void AppController::openAnnotationEditor(const QPixmap& capture, const QString& title)
+{
+    if (capture.isNull())
+        return;
+
+    QScreen* screen = QGuiApplication::screenAt(QCursor::pos());
+    if (!screen)
+        screen = QGuiApplication::primaryScreen();
+    const QRect available = screen ? screen->availableGeometry()
+                                   : ScreenCapture::virtualGeometry();
+
+    auto* editor = new AnnotationEditor(capture, available);
+    QRect geometry(QPoint(0, 0), editor->size());
+    geometry.moveCenter(available.center());
+    geometry.setLeft(qBound(available.left(), geometry.left(),
+                            qMax(available.left(), available.right() - geometry.width() + 1)));
+    geometry.setTop(qBound(available.top(), geometry.top(),
+                           qMax(available.top(), available.bottom() - geometry.height() + 1)));
+    editor->move(geometry.topLeft());
+
+    connect(editor, &AnnotationEditor::accepted, this,
+            [this, title](const QPixmap& result) { m_output->deliver(result, title); });
+    connect(editor, &AnnotationEditor::saveRequested, this,
+            [this, title](const QPixmap& result) { saveToDirectory(result, title); });
+    connect(editor, &AnnotationEditor::pinRequested, this,
+            [editor](const QPixmap& result) {
+                auto* pin = new PinWindow(result);
+                const QPoint position = editor->frameGeometry().topLeft();
+                pin->move(position);
+                pin->show();
+                pin->raise();
+            });
+
+    editor->show();
+    editor->raise();
 }
 
 void AppController::captureFullScreen()

@@ -36,7 +36,7 @@ find_package(X11 REQUIRED)
 #   output   截图输出：剪贴板与 PNG 保存
 #   platform 平台适配：X11 全局热键、XDG 开机自启
 #   update   检查更新、下载与安装
-#   ui       界面层：托盘、框选、长截图、钉图、设置
+#   ui       界面层：托盘、框选、标注、长截图、钉图、设置
 set(LUMESHOT_APP_SOURCES
     src/app/appcontroller.cpp
     src/app/longcapturesession.cpp
@@ -80,6 +80,7 @@ set(LUMESHOT_UPDATE_SOURCES
 set(LUMESHOT_UI_SOURCES
     src/ui/common/theme.cpp
     src/ui/tray/traycontroller.cpp
+    src/ui/editor/annotationeditor.cpp
     src/ui/selection/selectionoverlay.cpp
     src/ui/pin/pinwindow.cpp
     src/ui/longcapture/longcaptureframe.cpp

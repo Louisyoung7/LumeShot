@@ -1,0 +1,1109 @@
+#include "ui/editor/annotationeditor.h"
+
+#include "ui/common/theme.h"
+#include "ui/common/toolbaricons.h"
+
+#include <QColorDialog>
+#include <QCursor>
+#include <QFont>
+#include <QFontMetricsF>
+#include <QGuiApplication>
+#include <QInputDialog>
+#include <QKeyEvent>
+#include <QLineF>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPen>
+#include <QPolygonF>
+#include <QScreen>
+#include <QWheelEvent>
+
+#include <algorithm>
+#include <cmath>
+
+namespace {
+constexpr int kMargin = 12;
+constexpr int kFrame = 3;
+constexpr int kEdge = 1;
+constexpr int kGap = 8;
+constexpr int kButton = 34;
+constexpr int kButtonGap = 4;
+constexpr int kPad = 6;
+constexpr int kColumns = 2;
+constexpr int kMaxUndo = 40;
+constexpr qreal kMinZoom = 0.1;
+constexpr qreal kMaxZoom = 8.0;
+constexpr qreal kMaxWidthRatio = 0.68;
+constexpr qreal kMaxHeightRatio = 0.82;
+
+int toolButtonCount()
+{
+    return static_cast<int>(AnnotationEditor::ToolButton::Width) + 1;
+}
+
+int leftToolbarWidth()
+{
+    return kPad * 2 + kColumns * kButton + (kColumns - 1) * kButtonGap;
+}
+
+int leftToolbarHeight()
+{
+    const int rows = (toolButtonCount() + kColumns - 1) / kColumns;
+    return kPad * 2 + rows * kButton + (rows - 1) * kButtonGap;
+}
+
+int actionToolbarWidth()
+{
+    return kPad * 2 + kButton;
+}
+
+int actionToolbarHeight()
+{
+    return kPad * 2 + 4 * kButton + 3 * kButtonGap;
+}
+
+bool isActiveToolButton(AnnotationEditor::ToolButton button, AnnotationEditor::Tool tool)
+{
+    using Button = AnnotationEditor::ToolButton;
+    using Tool = AnnotationEditor::Tool;
+    switch (button) {
+    case Button::Select:
+        return tool == Tool::Select;
+    case Button::Pen:
+        return tool == Tool::Pen;
+    case Button::Highlighter:
+        return tool == Tool::Highlighter;
+    case Button::Line:
+        return tool == Tool::Line;
+    case Button::Arrow:
+        return tool == Tool::Arrow;
+    case Button::Rectangle:
+        return tool == Tool::Rectangle;
+    case Button::Ellipse:
+        return tool == Tool::Ellipse;
+    case Button::Text:
+        return tool == Tool::Text;
+    case Button::Mosaic:
+        return tool == Tool::Mosaic;
+    case Button::Blur:
+        return tool == Tool::Blur;
+    case Button::Solid:
+        return tool == Tool::Solid;
+    default:
+        return false;
+    }
+}
+
+QRectF normalizedRect(const QVector<QPointF>& points)
+{
+    if (points.size() < 2)
+        return {};
+    return QRectF(points.first(), points.at(1)).normalized();
+}
+
+qreal distanceToSegment(const QPointF& point, const QPointF& a, const QPointF& b)
+{
+    const qreal dx = b.x() - a.x();
+    const qreal dy = b.y() - a.y();
+    const qreal lengthSquared = dx * dx + dy * dy;
+    if (lengthSquared < 1e-9)
+        return std::hypot(point.x() - a.x(), point.y() - a.y());
+
+    const qreal px = point.x() - a.x();
+    const qreal py = point.y() - a.y();
+    const qreal ratio = qBound(0.0, (px * dx + py * dy) / lengthSquared, 1.0);
+    const QPointF closest = a + QPointF(dx * ratio, dy * ratio);
+    return std::hypot(point.x() - closest.x(), point.y() - closest.y());
+}
+
+QImage boxBlurPass(const QImage& source, int radius, bool horizontal)
+{
+    const int width = source.width();
+    const int height = source.height();
+    QImage result(width, height, QImage::Format_ARGB32_Premultiplied);
+    const int length = horizontal ? width : height;
+    const int lines = horizontal ? height : width;
+
+    for (int line = 0; line < lines; ++line) {
+        int count = 0;
+        int sumR = 0;
+        int sumG = 0;
+        int sumB = 0;
+        int sumA = 0;
+        auto add = [&](int index) {
+            const QRgb color = horizontal ? source.pixel(index, line) : source.pixel(line, index);
+            sumR += qRed(color);
+            sumG += qGreen(color);
+            sumB += qBlue(color);
+            sumA += qAlpha(color);
+            ++count;
+        };
+        auto remove = [&](int index) {
+            const QRgb color = horizontal ? source.pixel(index, line) : source.pixel(line, index);
+            sumR -= qRed(color);
+            sumG -= qGreen(color);
+            sumB -= qBlue(color);
+            sumA -= qAlpha(color);
+            --count;
+        };
+
+        for (int i = 0; i <= qMin(radius, length - 1); ++i)
+            add(i);
+
+        for (int i = 0; i < length; ++i) {
+            const QRgb blurred = qRgba(sumR / count, sumG / count, sumB / count, sumA / count);
+            if (horizontal)
+                result.setPixel(i, line, blurred);
+            else
+                result.setPixel(line, i, blurred);
+
+            if (i - radius >= 0)
+                remove(i - radius);
+            if (i + radius + 1 < length)
+                add(i + radius + 1);
+        }
+    }
+    return result;
+}
+
+QImage boxBlur(const QImage& source, int radius)
+{
+    if (radius <= 0 || source.isNull())
+        return source;
+    return boxBlurPass(boxBlurPass(source, radius, true), radius, false);
+}
+
+void drawToolIcon(QPainter& painter, const QRect& area, AnnotationEditor::ToolButton button,
+                  const QColor& color)
+{
+    toolbaricons::prepareIconPen(painter, color);
+    const QPointF center = area.center();
+
+    switch (button) {
+    case AnnotationEditor::ToolButton::Select: {
+        QPolygonF cursor;
+        cursor << center + QPointF(-6, -8) << center + QPointF(5, 0)
+               << center + QPointF(0, 2) << center + QPointF(3, 8)
+               << center + QPointF(-1, 9) << center + QPointF(-4, 3)
+               << center + QPointF(-7, 6);
+        painter.setBrush(QColor(color.red(), color.green(), color.blue(), 45));
+        painter.drawPolygon(cursor);
+        break;
+    }
+    case AnnotationEditor::ToolButton::Pen:
+        painter.drawLine(center + QPointF(-7, 6), center + QPointF(6, -7));
+        painter.drawLine(center + QPointF(4, -8), center + QPointF(8, -4));
+        break;
+    case AnnotationEditor::ToolButton::Highlighter: {
+        QPen pen = painter.pen();
+        pen.setWidthF(7);
+        pen.setColor(QColor(color.red(), color.green(), color.blue(), 120));
+        painter.setPen(pen);
+        painter.drawLine(center + QPointF(-7, 5), center + QPointF(6, -6));
+        break;
+    }
+    case AnnotationEditor::ToolButton::Line:
+        painter.drawLine(center + QPointF(-8, 7), center + QPointF(8, -7));
+        break;
+    case AnnotationEditor::ToolButton::Arrow:
+        painter.drawLine(center + QPointF(-8, 7), center + QPointF(7, -8));
+        painter.drawLine(center + QPointF(1, -8), center + QPointF(7, -8));
+        painter.drawLine(center + QPointF(7, -8), center + QPointF(7, -2));
+        break;
+    case AnnotationEditor::ToolButton::Rectangle:
+        painter.drawRect(QRectF(center.x() - 7, center.y() - 6, 14, 12));
+        break;
+    case AnnotationEditor::ToolButton::Ellipse:
+        painter.drawEllipse(center, 7, 6);
+        break;
+    case AnnotationEditor::ToolButton::Text: {
+        QFont font = painter.font();
+        font.setPixelSize(16);
+        font.setBold(true);
+        painter.setFont(font);
+        painter.drawText(area, Qt::AlignCenter, QStringLiteral("T"));
+        break;
+    }
+    case AnnotationEditor::ToolButton::Mosaic:
+        painter.setBrush(color);
+        painter.drawRect(QRectF(center.x() - 8, center.y() - 7, 7, 6));
+        painter.drawRect(QRectF(center.x() + 1, center.y() - 7, 7, 6));
+        painter.drawRect(QRectF(center.x() - 8, center.y() + 1, 7, 6));
+        painter.drawRect(QRectF(center.x() + 1, center.y() + 1, 7, 6));
+        break;
+    case AnnotationEditor::ToolButton::Blur:
+        painter.drawEllipse(center, 2, 2);
+        painter.drawEllipse(center, 5, 5);
+        painter.drawEllipse(center, 8, 8);
+        break;
+    case AnnotationEditor::ToolButton::Solid:
+        painter.setBrush(color);
+        painter.drawRect(QRectF(center.x() - 7, center.y() - 6, 14, 12));
+        break;
+    case AnnotationEditor::ToolButton::Undo:
+        painter.drawArc(QRectF(center.x() - 8, center.y() - 8, 16, 16), 60 * 16, 280 * 16);
+        painter.drawLine(center + QPointF(-8, -2), center + QPointF(-8, -8));
+        painter.drawLine(center + QPointF(-8, -8), center + QPointF(-2, -8));
+        break;
+    case AnnotationEditor::ToolButton::Redo:
+        painter.drawArc(QRectF(center.x() - 8, center.y() - 8, 16, 16), 20 * 16, 280 * 16);
+        painter.drawLine(center + QPointF(8, -2), center + QPointF(8, -8));
+        painter.drawLine(center + QPointF(8, -8), center + QPointF(2, -8));
+        break;
+    case AnnotationEditor::ToolButton::Delete:
+        painter.drawRect(QRectF(center.x() - 6, center.y() - 3, 12, 10));
+        painter.drawLine(center + QPointF(-8, -3), center + QPointF(8, -3));
+        painter.drawLine(center + QPointF(-3, -6), center + QPointF(3, -6));
+        break;
+    case AnnotationEditor::ToolButton::Color:
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color);
+        painter.drawEllipse(center, 7, 7);
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(QColor(255, 255, 255, 90), 1));
+        painter.drawEllipse(center, 7, 7);
+        break;
+    case AnnotationEditor::ToolButton::Width: {
+        QPen pen = painter.pen();
+        pen.setCapStyle(Qt::RoundCap);
+        for (int i = 0; i < 3; ++i) {
+            pen.setWidthF(1.0 + i * 2.0);
+            painter.setPen(pen);
+            const qreal y = center.y() - 6 + i * 6;
+            painter.drawLine(center + QPointF(-8, y), center + QPointF(8, y));
+        }
+        break;
+    }
+    }
+}
+
+} // namespace
+
+AnnotationEditor::AnnotationEditor(const QPixmap& source, const QRect& available, QWidget* parent)
+    : QWidget(parent)
+    , m_source(source)
+    , m_image(source.isNull() ? QImage(1, 1, QImage::Format_ARGB32_Premultiplied)
+                              : source.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied))
+{
+    m_devicePixelRatio = source.devicePixelRatio() > 0.0 ? source.devicePixelRatio() : 1.0;
+    m_image.setDevicePixelRatio(m_devicePixelRatio);
+
+    setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool
+                   | Qt::X11BypassWindowManagerHint);
+    setAttribute(Qt::WA_DeleteOnClose);
+    setAttribute(Qt::WA_TranslucentBackground);
+    setFocusPolicy(Qt::StrongFocus);
+    setMouseTracking(true);
+    setCursor(Qt::CrossCursor);
+    setToolTip(QStringLiteral(
+        "滚轮缩放；Alt+拖动或拖动边框移动窗口；Ctrl+Z 撤销；Esc 取消；Enter 确认"));
+
+    const QSize logical = source.isNull()
+                              ? QSize(1, 1)
+                              : QSize(qMax(1, qRound(source.width() / m_devicePixelRatio)),
+                                      qMax(1, qRound(source.height() / m_devicePixelRatio)));
+    const int usableWidth = qMax(160, available.width() - leftToolbarWidth() - actionToolbarWidth()
+                                          - 2 * kMargin - 2 * kFrame - 2 * kGap);
+    const int usableHeight = qMax(160, available.height() - 2 * kMargin - 2 * kFrame);
+    const qreal fit = qMin(
+        1.0, qMin(usableWidth / qreal(qMax(1, logical.width())),
+                  usableHeight / qreal(qMax(1, logical.height()))));
+    m_baseSize = (QSizeF(logical) * fit).toSize();
+    m_baseSize.setWidth(qMax(1, m_baseSize.width()));
+    m_baseSize.setHeight(qMax(1, m_baseSize.height()));
+    m_displaySize = m_baseSize;
+    applyDisplaySize();
+}
+
+void AnnotationEditor::applyDisplaySize()
+{
+    const int width = 2 * kMargin + 2 * kFrame + leftToolbarWidth() + 2 * kGap
+                      + m_displaySize.width() + actionToolbarWidth();
+    const int contentHeight = qMax(m_displaySize.height() + 2 * kFrame,
+                                   qMax(leftToolbarHeight(), actionToolbarHeight()));
+    setFixedSize(width, contentHeight + 2 * kMargin);
+}
+
+QPixmap AnnotationEditor::result() const
+{
+    QImage output = m_image.copy();
+    QPainter painter(&output);
+    painter.setRenderHint(QPainter::Antialiasing);
+    drawAnnotations(painter, false);
+    painter.end();
+
+    QPixmap pixmap = QPixmap::fromImage(output);
+    pixmap.setDevicePixelRatio(m_devicePixelRatio);
+    return pixmap;
+}
+
+QRect AnnotationEditor::imageRect() const
+{
+    const QPoint topLeft(kMargin + kFrame + leftToolbarWidth() + kGap, kMargin + kFrame);
+    return QRect(topLeft, m_displaySize);
+}
+
+QRect AnnotationEditor::leftToolbarRect() const
+{
+    return QRect(kMargin, kMargin, leftToolbarWidth(), leftToolbarHeight());
+}
+
+QRect AnnotationEditor::actionToolbarRect() const
+{
+    const QRect image = imageRect();
+    const int x = image.right() + kFrame + kGap;
+    const int y = qBound(kMargin, image.center().y() - actionToolbarHeight() / 2,
+                         height() - actionToolbarHeight() - kMargin);
+    return QRect(x, y, actionToolbarWidth(), actionToolbarHeight());
+}
+
+QRect AnnotationEditor::toolButtonRect(ToolButton button) const
+{
+    const QRect bar = leftToolbarRect();
+    const int index = static_cast<int>(button);
+    const int column = index % kColumns;
+    const int row = index / kColumns;
+    return QRect(bar.x() + kPad + column * (kButton + kButtonGap),
+                 bar.y() + kPad + row * (kButton + kButtonGap), kButton, kButton);
+}
+
+QRect AnnotationEditor::actionButtonRect(ActionButton button) const
+{
+    const QRect bar = actionToolbarRect();
+    const int offset = kPad + static_cast<int>(button) * (kButton + kButtonGap);
+    return QRect(bar.x() + kPad, bar.y() + offset, kButton, kButton);
+}
+
+AnnotationEditor::ToolButton AnnotationEditor::toolButtonAt(const QPoint& position) const
+{
+    for (int i = 0; i < toolButtonCount(); ++i) {
+        const auto button = static_cast<ToolButton>(i);
+        if (toolButtonRect(button).contains(position))
+            return button;
+    }
+    return ToolButton::Select;
+}
+
+AnnotationEditor::ActionButton AnnotationEditor::actionButtonAt(const QPoint& position) const
+{
+    for (ActionButton button : {ActionButton::Confirm, ActionButton::Save, ActionButton::Pin,
+                                ActionButton::Cancel}) {
+        if (actionButtonRect(button).contains(position))
+            return button;
+    }
+    return ActionButton::None;
+}
+
+QPointF AnnotationEditor::displayToImage(const QPointF& position) const
+{
+    const QRect image = imageRect();
+    const qreal x = (position.x() - image.left()) * m_image.width() / qreal(qMax(1, image.width()));
+    const qreal y = (position.y() - image.top()) * m_image.height() / qreal(qMax(1, image.height()));
+    return QPointF(qBound(0.0, x, qreal(qMax(0, m_image.width() - 1))),
+                   qBound(0.0, y, qreal(qMax(0, m_image.height() - 1))));
+}
+
+QRectF AnnotationEditor::annotationBounds(const Annotation& annotation) const
+{
+    if (annotation.points.isEmpty())
+        return {};
+
+    if (annotation.tool == Tool::Text) {
+        QFont font;
+        font.setPixelSize(qMax(1, qRound(annotation.fontSize * m_devicePixelRatio)));
+        const QRectF text = QFontMetricsF(font).boundingRect(annotation.text);
+        return text.translated(annotation.points.first()).adjusted(-4, -4, 8, 8);
+    }
+
+    QRectF bounds;
+    if (annotation.points.size() == 1) {
+        bounds = QRectF(annotation.points.first(), QSizeF(0, 0));
+    } else if (annotation.points.size() == 2) {
+        bounds = QRectF(annotation.points.first(), annotation.points.at(1)).normalized();
+    } else {
+        for (const QPointF& point : annotation.points)
+            bounds |= QRectF(point, QSizeF(0, 0));
+    }
+    const qreal margin = annotation.width * m_devicePixelRatio;
+    return bounds.adjusted(-margin, -margin, margin, margin);
+}
+
+bool AnnotationEditor::hitTest(const Annotation& annotation, const QPointF& position) const
+{
+    if (annotation.points.isEmpty())
+        return false;
+
+    const qreal stroke = qMax(1.0, annotation.width * m_devicePixelRatio);
+    const qreal tolerance = annotation.tool == Tool::Highlighter
+                                ? qMax(12.0, stroke * 4.0)
+                                : qMax(7.0, stroke * 1.8);
+    switch (annotation.tool) {
+    case Tool::Pen:
+    case Tool::Highlighter:
+    case Tool::Line:
+    case Tool::Arrow:
+        for (int i = 1; i < annotation.points.size(); ++i) {
+            if (distanceToSegment(position, annotation.points.at(i - 1), annotation.points.at(i))
+                <= tolerance)
+                return true;
+        }
+        if (annotation.points.size() == 1) {
+            return std::hypot(position.x() - annotation.points.first().x(),
+                              position.y() - annotation.points.first().y())
+                   <= tolerance;
+        }
+        return false;
+    case Tool::Text:
+        return annotationBounds(annotation).contains(position);
+    case Tool::Mosaic:
+    case Tool::Blur:
+    case Tool::Solid:
+    case Tool::Rectangle:
+    case Tool::Ellipse:
+        return annotationBounds(annotation).adjusted(-tolerance, -tolerance, tolerance, tolerance)
+            .contains(position);
+    }
+    return false;
+}
+
+void AnnotationEditor::drawOneAnnotation(QPainter& painter, const Annotation& annotation) const
+{
+    if (annotation.points.isEmpty())
+        return;
+
+    const qreal stroke = qMax(1.0, annotation.width * m_devicePixelRatio);
+    QPen pen(annotation.color, stroke);
+    pen.setCapStyle(Qt::RoundCap);
+    pen.setJoinStyle(Qt::RoundJoin);
+    painter.setPen(pen);
+    painter.setBrush(Qt::NoBrush);
+
+    switch (annotation.tool) {
+    case Tool::Pen:
+        if (annotation.points.size() > 1)
+            painter.drawPolyline(annotation.points.constData(), annotation.points.size());
+        else
+            painter.drawPoint(annotation.points.first());
+        break;
+    case Tool::Highlighter: {
+        QColor highlighter = annotation.color;
+        highlighter.setAlpha(100);
+        QPen highlightPen(highlighter, stroke * 4.0);
+        highlightPen.setCapStyle(Qt::RoundCap);
+        highlightPen.setJoinStyle(Qt::RoundJoin);
+        painter.setPen(highlightPen);
+        if (annotation.points.size() > 1)
+            painter.drawPolyline(annotation.points.constData(), annotation.points.size());
+        else
+            painter.drawPoint(annotation.points.first());
+        break;
+    }
+    case Tool::Line:
+        if (annotation.points.size() >= 2)
+            painter.drawLine(annotation.points.first(), annotation.points.at(1));
+        break;
+    case Tool::Arrow: {
+        if (annotation.points.size() < 2)
+            break;
+        const QPointF start = annotation.points.first();
+        const QPointF end = annotation.points.at(1);
+        const QLineF line(start, end);
+        painter.drawLine(line);
+        const qreal angle = std::atan2(line.dy(), line.dx());
+        const qreal head = qMax(10.0, stroke * 4.0);
+        const QPointF wing1 = end - QPointF(std::cos(angle - 0.5) * head,
+                                            std::sin(angle - 0.5) * head);
+        const QPointF wing2 = end - QPointF(std::cos(angle + 0.5) * head,
+                                            std::sin(angle + 0.5) * head);
+        QPolygonF arrowHead;
+        arrowHead << end << wing1 << wing2;
+        painter.setBrush(annotation.color);
+        painter.drawPolygon(arrowHead);
+        break;
+    }
+    case Tool::Rectangle:
+        if (annotation.points.size() >= 2)
+            painter.drawRect(normalizedRect(annotation.points));
+        break;
+    case Tool::Ellipse:
+        if (annotation.points.size() >= 2)
+            painter.drawEllipse(normalizedRect(annotation.points));
+        break;
+    case Tool::Text: {
+        QFont font;
+        font.setPixelSize(qMax(1, qRound(annotation.fontSize * m_devicePixelRatio)));
+        font.setWeight(QFont::DemiBold);
+        QFontMetricsF metrics(font);
+        const QRectF textRect = metrics.boundingRect(annotation.text)
+                                    .translated(annotation.points.first())
+                                    .adjusted(-4, -3, 8, 5);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(8, 9, 12, 190));
+        painter.drawRoundedRect(textRect, 4, 4);
+        painter.setPen(annotation.color);
+        painter.setBrush(Qt::NoBrush);
+        painter.setFont(font);
+        painter.drawText(annotation.points.first() + QPointF(2, metrics.ascent()), annotation.text);
+        break;
+    }
+    case Tool::Mosaic:
+    case Tool::Blur: {
+        if (annotation.points.size() < 2)
+            break;
+        const QRectF rect = normalizedRect(annotation.points);
+        const QImage effect = buildRedaction(annotation);
+        if (!effect.isNull())
+            painter.drawImage(rect, effect, QRectF(0, 0, effect.width(), effect.height()));
+        break;
+    }
+    case Tool::Solid:
+        if (annotation.points.size() >= 2) {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(annotation.color);
+            painter.drawRect(normalizedRect(annotation.points));
+        }
+        break;
+    }
+}
+
+void AnnotationEditor::drawAnnotations(QPainter& painter, bool includeSelection) const
+{
+    for (const Annotation& annotation : m_annotations)
+        drawOneAnnotation(painter, annotation);
+
+    if (includeSelection && m_selectedIndex >= 0 && m_selectedIndex < m_annotations.size()) {
+        const QRectF bounds = annotationBounds(m_annotations.at(m_selectedIndex));
+        QPen pen(theme::accent(), 2.0, Qt::DashLine);
+        painter.setPen(pen);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRect(bounds);
+    }
+}
+
+QImage AnnotationEditor::buildRedaction(const Annotation& annotation) const
+{
+    if (annotation.points.size() < 2)
+        return {};
+    if (m_effectCache.contains(annotation.id))
+        return m_effectCache.value(annotation.id);
+
+    const QRect rect = normalizedRect(annotation.points).toAlignedRect().intersected(m_image.rect());
+    if (rect.isEmpty())
+        return {};
+
+    const QImage source = m_image.copy(rect);
+    QImage effect;
+    if (annotation.tool == Tool::Mosaic) {
+        const int block = qMax(4, qRound(annotation.width * m_devicePixelRatio * 3));
+        const QSize small(qMax(1, source.width() / block), qMax(1, source.height() / block));
+        effect = source.scaled(small, Qt::IgnoreAspectRatio, Qt::FastTransformation)
+                     .scaled(source.size(), Qt::IgnoreAspectRatio, Qt::FastTransformation);
+    } else {
+        const int radius = qMax(2, qRound(annotation.width * m_devicePixelRatio * 2));
+        effect = boxBlur(source, radius);
+    }
+
+    m_effectCache.insert(annotation.id, effect);
+    return effect;
+}
+
+void AnnotationEditor::paintEvent(QPaintEvent* event)
+{
+    Q_UNUSED(event)
+
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+
+    const QRect image = imageRect();
+    const QRect frame = image.adjusted(-kFrame, -kFrame, kFrame, kFrame);
+    theme::paintSoftShadow(painter, QRectF(frame), kFrame + 2, kMargin, 140);
+    painter.fillRect(frame, QColor(8, 9, 12, 190));
+    painter.fillRect(frame.adjusted(kEdge, kEdge, -kEdge, -kEdge), theme::accent());
+    painter.drawPixmap(QRectF(image), m_source, QRectF(0, 0, m_image.width(), m_image.height()));
+
+    painter.save();
+    painter.translate(image.topLeft());
+    painter.scale(image.width() / qreal(qMax(1, m_image.width())),
+                  image.height() / qreal(qMax(1, m_image.height())));
+    drawAnnotations(painter, true);
+    painter.restore();
+
+    const QRect leftBar = leftToolbarRect();
+    theme::paintSoftShadow(painter, QRectF(leftBar), 12, 10);
+    theme::paintGlassPanel(painter, QRectF(leftBar), 12);
+
+    for (int i = 0; i < toolButtonCount(); ++i) {
+        const auto button = static_cast<ToolButton>(i);
+        const QRect area = toolButtonRect(button);
+        const QRectF face = QRectF(area).adjusted(1, 1, -1, -1);
+        const bool hovered = m_hasHoveredTool && m_hoveredTool == button;
+        const bool pressed = m_hasPressedTool && m_pressedTool == button;
+        if (isActiveToolButton(button, m_tool)) {
+            theme::paintButtonHover(painter, face, 10, false);
+            painter.setPen(QPen(theme::accent(), 1.5));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawRoundedRect(face.adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
+        } else if (hovered || pressed) {
+            theme::paintButtonHover(painter, face, 10, pressed);
+        }
+
+        QColor color = theme::textPrimary();
+        if (button == ToolButton::Select && m_tool == Tool::Select)
+            color = theme::accent();
+        if (button == ToolButton::Color)
+            color = m_color;
+        if ((button == ToolButton::Undo && m_undoStack.isEmpty())
+            || (button == ToolButton::Redo && m_redoStack.isEmpty())
+            || (button == ToolButton::Delete && m_selectedIndex < 0)) {
+            color.setAlpha(80);
+        }
+        drawToolIcon(painter, area, button, color);
+    }
+
+    const QRect actionBar = actionToolbarRect();
+    theme::paintSoftShadow(painter, QRectF(actionBar), 12, 10);
+    theme::paintGlassPanel(painter, QRectF(actionBar), 12);
+
+    for (ActionButton button : {ActionButton::Confirm, ActionButton::Save, ActionButton::Pin,
+                                ActionButton::Cancel}) {
+        const QRect area = actionButtonRect(button);
+        const QRectF face = QRectF(area).adjusted(1, 1, -1, -1);
+        const bool pressed = m_hasPressedAction && m_pressedAction == button;
+        if (button == ActionButton::Confirm) {
+            theme::paintPrimaryButton(painter, face, 10);
+        } else if (button == m_hoveredAction || pressed) {
+            if (button == ActionButton::Cancel) {
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(QColor(255, 107, 107, pressed ? 58 : 34));
+                painter.drawRoundedRect(face, 10, 10);
+            } else {
+                theme::paintButtonHover(painter, face, 10, pressed);
+            }
+        }
+
+        QColor color = theme::textPrimary();
+        switch (button) {
+        case ActionButton::Confirm:
+            color = Qt::white;
+            break;
+        case ActionButton::Pin:
+            color = theme::accent();
+            break;
+        case ActionButton::Cancel:
+            color = theme::danger();
+            break;
+        default:
+            break;
+        }
+
+        switch (button) {
+        case ActionButton::Confirm:
+            toolbaricons::drawCheckIcon(painter, area, color);
+            break;
+        case ActionButton::Save:
+            toolbaricons::drawSaveIcon(painter, area, color);
+            break;
+        case ActionButton::Pin:
+            toolbaricons::drawPinIcon(painter, area, color);
+            break;
+        case ActionButton::Cancel:
+            toolbaricons::drawCrossIcon(painter, area, color);
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+void AnnotationEditor::keyPressEvent(QKeyEvent* event)
+{
+    if ((event->modifiers() & Qt::ControlModifier) && event->key() == Qt::Key_Z) {
+        if (event->modifiers() & Qt::ShiftModifier)
+            redo();
+        else
+            undo();
+        return;
+    }
+    if ((event->modifiers() & Qt::ControlModifier) && event->key() == Qt::Key_Y) {
+        redo();
+        return;
+    }
+    switch (event->key()) {
+    case Qt::Key_Delete:
+    case Qt::Key_Backspace:
+        deleteSelected();
+        return;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+        triggerActionButton(ActionButton::Confirm);
+        return;
+    case Qt::Key_Escape:
+        triggerActionButton(ActionButton::Cancel);
+        return;
+    default:
+        break;
+    }
+    QWidget::keyPressEvent(event);
+}
+
+void AnnotationEditor::mousePressEvent(QMouseEvent* event)
+{
+    const QPoint position = event->position().toPoint();
+
+    if (event->button() == Qt::RightButton) {
+        if (m_drawing) {
+            m_drawing = false;
+            m_draft = Annotation();
+            update();
+        } else {
+            emit canceled();
+            close();
+        }
+        return;
+    }
+
+    const bool onToolButton = toolButtonRect(ToolButton::Select).isValid() && leftToolbarRect().contains(position);
+    const bool onActionButton = actionButtonRect(ActionButton::Confirm).isValid()
+                                && actionToolbarRect().contains(position);
+
+    if (event->button() == Qt::MiddleButton
+        || (event->button() == Qt::LeftButton
+            && ((event->modifiers() & Qt::AltModifier) || (!onToolButton && !onActionButton
+                                                           && !imageRect().contains(position))))) {
+        m_windowDragging = true;
+        m_windowDragOffset = event->globalPosition().toPoint() - frameGeometry().topLeft();
+        setCursor(Qt::ClosedHandCursor);
+        return;
+    }
+
+    if (event->button() != Qt::LeftButton)
+        return;
+
+    if (onToolButton) {
+        m_hasPressedTool = true;
+        m_pressedTool = toolButtonAt(position);
+        update();
+        return;
+    }
+    if (onActionButton) {
+        m_hasPressedAction = true;
+        m_pressedAction = actionButtonAt(position);
+        update();
+        return;
+    }
+    if (!imageRect().contains(position))
+        return;
+
+    const QPointF imagePos = displayToImage(position);
+    if (m_tool == Tool::Select) {
+        m_selectedIndex = -1;
+        for (int i = m_annotations.size() - 1; i >= 0; --i) {
+            if (hitTest(m_annotations.at(i), imagePos)) {
+                m_selectedIndex = i;
+                break;
+            }
+        }
+        if (m_selectedIndex >= 0) {
+            m_moving = true;
+            m_moved = false;
+            m_beforeChange = m_annotations;
+            m_lastImagePos = imagePos;
+        }
+        update();
+        return;
+    }
+
+    Annotation draft;
+    draft.tool = m_tool;
+    draft.color = m_color;
+    draft.width = m_widths.at(m_widthIndex);
+    draft.fontSize = qMax(14, qRound(draft.width * 5));
+    draft.points.append(imagePos);
+    if (m_tool != Tool::Text)
+        draft.points.append(imagePos);
+    m_draft = draft;
+    m_drawing = true;
+    update();
+}
+
+void AnnotationEditor::mouseMoveEvent(QMouseEvent* event)
+{
+    const QPoint position = event->position().toPoint();
+
+    if (m_windowDragging) {
+        move(event->globalPosition().toPoint() - m_windowDragOffset);
+        return;
+    }
+
+    if ((m_moving || m_drawing) && imageRect().contains(position)) {
+        const QPointF imagePos = displayToImage(position);
+        if (m_moving && m_selectedIndex >= 0) {
+            const QPointF delta = imagePos - m_lastImagePos;
+            if (!qFuzzyIsNull(delta.x()) || !qFuzzyIsNull(delta.y())) {
+                Annotation& selected = m_annotations[m_selectedIndex];
+                for (QPointF& point : selected.points)
+                    point += delta;
+                m_lastImagePos = imagePos;
+                m_moved = true;
+                update();
+            }
+            return;
+        }
+        if (m_drawing) {
+            if (m_tool == Tool::Pen || m_tool == Tool::Highlighter) {
+                const QPointF last = m_draft.points.last();
+                if (std::hypot(imagePos.x() - last.x(), imagePos.y() - last.y())
+                    >= qMax(1.0, m_devicePixelRatio)) {
+                    m_draft.points.append(imagePos);
+                    update();
+                }
+            } else if (m_draft.points.size() >= 2) {
+                m_draft.points[1] = imagePos;
+                update();
+            }
+        }
+        return;
+    }
+
+    const ToolButton hoveredTool = leftToolbarRect().contains(position) ? toolButtonAt(position)
+                                                                        : ToolButton::Select;
+    const ActionButton hoveredAction = actionToolbarRect().contains(position)
+                                           ? actionButtonAt(position)
+                                           : ActionButton::None;
+    const bool hasHoveredTool = leftToolbarRect().contains(position);
+    if (hasHoveredTool != m_hasHoveredTool || hoveredTool != m_hoveredTool
+        || hoveredAction != m_hoveredAction) {
+        m_hasHoveredTool = hasHoveredTool;
+        m_hoveredTool = hoveredTool;
+        m_hoveredAction = hoveredAction;
+        const bool overButton = hasHoveredTool || hoveredAction != ActionButton::None;
+        setCursor(overButton ? Qt::PointingHandCursor
+                             : (imageRect().contains(position) ? Qt::CrossCursor
+                                                               : Qt::OpenHandCursor));
+        update();
+    }
+}
+
+void AnnotationEditor::mouseReleaseEvent(QMouseEvent* event)
+{
+    const QPoint position = event->position().toPoint();
+
+    if (m_windowDragging) {
+        m_windowDragging = false;
+        setCursor(Qt::OpenHandCursor);
+        return;
+    }
+
+    if (m_hasPressedTool) {
+        const ToolButton pressed = m_pressedTool;
+        m_hasPressedTool = false;
+        if (toolButtonAt(position) == pressed && leftToolbarRect().contains(position))
+            triggerToolButton(pressed);
+        else
+            update();
+        return;
+    }
+
+    if (m_hasPressedAction) {
+        const ActionButton pressed = m_pressedAction;
+        m_hasPressedAction = false;
+        if (actionButtonAt(position) == pressed && actionToolbarRect().contains(position))
+            triggerActionButton(pressed);
+        else
+            update();
+        return;
+    }
+
+    if (m_moving) {
+        m_moving = false;
+        if (m_moved) {
+            pushUndoSnapshot(m_beforeChange);
+            m_effectCache.clear();
+        }
+        m_beforeChange.clear();
+        return;
+    }
+
+    if (!m_drawing)
+        return;
+
+    m_drawing = false;
+    Annotation annotation = m_draft;
+    m_draft = Annotation();
+
+    if (annotation.tool == Tool::Text) {
+        bool ok = false;
+        const QString text = QInputDialog::getMultiLineText(
+            this, QStringLiteral("文字标注"), QStringLiteral("输入标注文字："), QString(), &ok);
+        if (!ok || text.trimmed().isEmpty()) {
+            update();
+            return;
+        }
+        annotation.text = text;
+    } else if (annotation.points.size() >= 2) {
+        const QPointF start = annotation.points.first();
+        const QPointF end = annotation.points.last();
+        if (std::hypot(end.x() - start.x(), end.y() - start.y())
+            < 3.0 * m_devicePixelRatio) {
+            update();
+            return;
+        }
+    } else {
+        update();
+        return;
+    }
+
+    annotation.id = m_nextId++;
+    pushUndo();
+    m_annotations.append(annotation);
+    m_selectedIndex = m_annotations.size() - 1;
+    m_effectCache.remove(annotation.id);
+    update();
+}
+
+void AnnotationEditor::wheelEvent(QWheelEvent* event)
+{
+    const int delta = event->angleDelta().y();
+    if (delta == 0 || !imageRect().contains(event->position().toPoint())) {
+        event->ignore();
+        return;
+    }
+
+    const qreal target = qBound(kMinZoom, m_zoom * std::pow(1.1, delta / 120.0), kMaxZoom);
+    if (qFuzzyCompare(target, m_zoom)) {
+        event->accept();
+        return;
+    }
+
+    const QPoint globalPos = event->globalPosition().toPoint();
+    const QPoint local = mapFromGlobal(globalPos);
+    const QRect image = imageRect();
+    const qreal anchorX = qreal(local.x() - image.left()) / qreal(qMax(1, image.width()));
+    const qreal anchorY = qreal(local.y() - image.top()) / qreal(qMax(1, image.height()));
+
+    m_zoom = target;
+    m_displaySize = (QSizeF(m_baseSize) * m_zoom).toSize();
+    m_displaySize.setWidth(qMax(1, m_displaySize.width()));
+    m_displaySize.setHeight(qMax(1, m_displaySize.height()));
+    applyDisplaySize();
+
+    const QPointF newLocal(image.left() + anchorX * m_displaySize.width(),
+                           image.top() + anchorY * m_displaySize.height());
+    move(pos() + (globalPos - mapToGlobal(newLocal.toPoint())));
+    event->accept();
+}
+
+void AnnotationEditor::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    setFocus(Qt::OtherFocusReason);
+}
+
+void AnnotationEditor::pushUndo()
+{
+    pushUndoSnapshot(m_annotations);
+}
+
+void AnnotationEditor::pushUndoSnapshot(const QVector<Annotation>& snapshot)
+{
+    m_undoStack.append(snapshot);
+    if (m_undoStack.size() > kMaxUndo)
+        m_undoStack.remove(0, m_undoStack.size() - kMaxUndo);
+    m_redoStack.clear();
+    update();
+}
+
+void AnnotationEditor::undo()
+{
+    if (m_undoStack.isEmpty())
+        return;
+    m_redoStack.append(m_annotations);
+    m_annotations = m_undoStack.takeLast();
+    m_effectCache.clear();
+    m_selectedIndex = -1;
+    update();
+}
+
+void AnnotationEditor::redo()
+{
+    if (m_redoStack.isEmpty())
+        return;
+    m_undoStack.append(m_annotations);
+    m_annotations = m_redoStack.takeLast();
+    m_effectCache.clear();
+    m_selectedIndex = -1;
+    update();
+}
+
+void AnnotationEditor::deleteSelected()
+{
+    if (m_selectedIndex < 0 || m_selectedIndex >= m_annotations.size())
+        return;
+    pushUndo();
+    m_annotations.removeAt(m_selectedIndex);
+    m_effectCache.clear();
+    m_selectedIndex = -1;
+    update();
+}
+
+void AnnotationEditor::triggerToolButton(ToolButton button)
+{
+    switch (button) {
+    case ToolButton::Select:
+    case ToolButton::Pen:
+    case ToolButton::Highlighter:
+    case ToolButton::Line:
+    case ToolButton::Arrow:
+    case ToolButton::Rectangle:
+    case ToolButton::Ellipse:
+    case ToolButton::Text:
+    case ToolButton::Mosaic:
+    case ToolButton::Blur:
+    case ToolButton::Solid:
+        m_tool = button == ToolButton::Select ? Tool::Select : static_cast<Tool>(button);
+        m_selectedIndex = -1;
+        break;
+    case ToolButton::Undo:
+        undo();
+        return;
+    case ToolButton::Redo:
+        redo();
+        return;
+    case ToolButton::Delete:
+        deleteSelected();
+        return;
+    case ToolButton::Color: {
+        const QColor chosen =
+            QColorDialog::getColor(m_color, this, QStringLiteral("选择标注颜色"));
+        if (chosen.isValid())
+            m_color = chosen;
+        break;
+    }
+    case ToolButton::Width:
+        m_widthIndex = (m_widthIndex + 1) % m_widths.size();
+        break;
+    }
+    update();
+}
+
+void AnnotationEditor::triggerActionButton(ActionButton button)
+{
+    switch (button) {
+    case ActionButton::Confirm:
+        emit accepted(result());
+        break;
+    case ActionButton::Save:
+        emit saveRequested(result());
+        break;
+    case ActionButton::Pin:
+        emit pinRequested(result());
+        break;
+    case ActionButton::Cancel:
+        emit canceled();
+        break;
+    default:
+        return;
+    }
+    close();
+}

@@ -27,6 +27,7 @@ private:
     void captureFullScreen();
     void captureActiveWindow();
     void startLongCapture(const QRect& region);
+    void openAnnotationEditor(const QPixmap& capture, const QString& title);
     void saveToDirectory(const QPixmap& capture, const QString& title);
     void openSettings();
     void updateHotkeyLabel();

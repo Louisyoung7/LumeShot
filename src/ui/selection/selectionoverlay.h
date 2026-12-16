@@ -1,4 +1,4 @@
-// 模块 ui：界面层——全屏透明框选遮罩，选区旁带工具栏（确认 / 钉图 / 取消）。
+// 模块 ui：界面层——全屏透明框选遮罩，选区旁带工具栏（确认 / 标注 / 保存 / 钉图 / 长截图 / 取消）。
 #pragma once
 
 #include <QPixmap>
@@ -15,6 +15,8 @@ public:
 signals:
     // 确认截图，capture 已裁剪好
     void regionSelected(const QPixmap& capture);
+    // 进入标注编辑器，capture 已裁剪好
+    void annotationRequested(const QPixmap& capture);
     // 钉图：capture 与它在桌面上的左上角位置
     void pinRequested(const QPixmap& capture, const QPoint& globalTopLeft);
     // 长截图：用户选中的桌面区域
@@ -36,10 +38,11 @@ private:
     enum class ToolButton {
         None = -1,
         Confirm = 0,
-        Save = 1,
-        Pin = 2,
-        LongShot = 3,
-        Cancel = 4
+        Annotate = 1,
+        Save = 2,
+        Pin = 3,
+        LongShot = 4,
+        Cancel = 5
     };
 
     QRect currentSelection() const;
