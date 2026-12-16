@@ -25,8 +25,11 @@ if(NOT Qt6_FOUND AND EXISTS "$ENV{HOME}/Qt")
     endif()
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Gui Network Concurrent)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Gui Network Concurrent DBus)
+find_package(Qt6Gui 6.5 REQUIRED Private)
 find_package(X11 REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(XKBCOMMON REQUIRED IMPORTED_TARGET xkbcommon)
 
 # 源文件按模块分组，目录即模块边界：
 #   app      应用编排：主控制器、长截图会话
@@ -131,6 +134,92 @@ qt_import_plugins(lumeshot
     EXCLUDE_BY_TYPE egldeviceintegrations
     EXCLUDE_BY_TYPE networkinformation
 )
+
+# ---------- fcitx5 输入法平台插件 ----------
+# 本地 Qt 6.8.3 自带插件目录没有 fcitx 平台输入上下文，系统自带的 fcitx5 插件又基于
+# 更旧的 Qt 版本无法加载。这里用项目使用的 Qt 编译随包的 fcitx5-qt Qt6 插件，
+# 安装到 Qt 插件目录，保证输入框能切换中文输入法。
+set(LUMESHOT_FCITX5_QT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fcitx5-qt")
+set(LUMESHOT_FCITX5_PLUGIN_DIR "${CMAKE_CURRENT_BINARY_DIR}/fcitx5-plugin")
+file(MAKE_DIRECTORY "${LUMESHOT_FCITX5_PLUGIN_DIR}/generated")
+
+set(FCITX5_QT_EXTRA_PLUGIN_NAME "\"fcitx\",")
+configure_file(
+    "${LUMESHOT_FCITX5_QT_DIR}/qt6/platforminputcontext/fcitx5.json.in"
+    "${LUMESHOT_FCITX5_PLUGIN_DIR}/fcitx5.json"
+    @ONLY
+)
+
+set(LUMESHOT_FCITX5_PLUGIN_SOURCES
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/platforminputcontext/fcitx4inputcontextproxy.cpp
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/platforminputcontext/fcitx4inputcontextproxyimpl.cpp
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/platforminputcontext/fcitx4inputmethodproxy.cpp
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/platforminputcontext/fcitx4watcher.cpp
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/platforminputcontext/fcitxcandidatewindow.cpp
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/platforminputcontext/fcitxtheme.cpp
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/platforminputcontext/font.cpp
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/platforminputcontext/hybridinputcontext.cpp
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/platforminputcontext/main.cpp
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/platforminputcontext/qfcitxplatforminputcontext.cpp
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/platforminputcontext/qtkey.cpp
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/dbusaddons/fcitxqtcontrollerproxy.cpp
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/dbusaddons/fcitxqtdbustypes.cpp
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/dbusaddons/fcitxqtinputcontextproxy.cpp
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/dbusaddons/fcitxqtinputcontextproxyimpl.cpp
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/dbusaddons/fcitxqtinputmethodproxy.cpp
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/dbusaddons/fcitxqtwatcher.cpp
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/platforminputcontext/main.h
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/platforminputcontext/qfcitxplatforminputcontext.h
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/platforminputcontext/hybridinputcontext.h
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/platforminputcontext/fcitxcandidatewindow.h
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/platforminputcontext/fcitxtheme.h
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/platforminputcontext/font.h
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/dbusaddons/fcitxqtdbustypes.h
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/dbusaddons/fcitxqtinputcontextproxy.h
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/dbusaddons/fcitxqtcontrollerproxy.h
+    ${LUMESHOT_FCITX5_QT_DIR}/qt6/dbusaddons/fcitxqtwatcher.h
+)
+
+add_library(lumeshot_fcitx5_platforminputcontext MODULE
+    ${LUMESHOT_FCITX5_PLUGIN_SOURCES}
+)
+set_target_properties(lumeshot_fcitx5_platforminputcontext PROPERTIES
+    OUTPUT_NAME fcitx5platforminputcontextplugin
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/platforminputcontexts"
+    INSTALL_RPATH "$ORIGIN/../../lib"
+)
+
+include(GenerateExportHeader)
+generate_export_header(lumeshot_fcitx5_platforminputcontext
+    BASE_NAME Fcitx5Qt6DBusAddons
+    EXPORT_FILE_NAME "${LUMESHOT_FCITX5_PLUGIN_DIR}/generated/fcitx5qt6dbusaddons_export.h"
+)
+
+target_include_directories(lumeshot_fcitx5_platforminputcontext PRIVATE
+    "${LUMESHOT_FCITX5_QT_DIR}/common"
+    "${LUMESHOT_FCITX5_QT_DIR}/qt6/platforminputcontext"
+    "${LUMESHOT_FCITX5_QT_DIR}/qt6/dbusaddons"
+    "${LUMESHOT_FCITX5_PLUGIN_DIR}/generated"
+)
+
+target_compile_definitions(lumeshot_fcitx5_platforminputcontext PRIVATE
+    "FCITX5_QT_VERSION=\"5.1.4\""
+    "FCITX5_QT_WITH_FCITX_NAME"
+    "FCITX_PLUGIN_DATA_FILE_PATH=\"${LUMESHOT_FCITX5_PLUGIN_DIR}/fcitx5.json\""
+    "FCITX5QT6DBUSADDONS_STATIC_DEFINE"
+)
+
+target_link_libraries(lumeshot_fcitx5_platforminputcontext PRIVATE
+    Qt6::Core
+    Qt6::Gui
+    Qt6::GuiPrivate
+    Qt6::DBus
+    Qt6::Widgets
+    PkgConfig::XKBCOMMON
+)
+
+install(TARGETS lumeshot_fcitx5_platforminputcontext
+    LIBRARY DESTINATION plugins/platforminputcontexts)
 
 # ---------- 安装 ----------
 include(GNUInstallDirs)
