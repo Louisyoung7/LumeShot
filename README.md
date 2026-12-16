@@ -2,14 +2,15 @@
 
 Linux X11 下的截屏工具，基于 Qt6 / C++17 编写。
 
-支持区域截图、全屏截图、窗口截图、滚动长截图和贴图钉图。
+支持区域截图、全屏截图、窗口截图、截图标注、滚动长截图和贴图钉图。
 
 常驻系统托盘，全局快捷键一键唤起。
 
 ## 功能
 
 - 区域截图：全屏框选，保留选区，侧边工具栏提供确认、标注、保存、钉图、长截图、取消。
-- 截图标注：支持画笔、荧光笔、直线/箭头、矩形/椭圆、文字、马赛克/模糊/纯色遮盖，以及撤销重做。
+- 截图标注：支持画笔、荧光笔、直线/箭头、矩形/椭圆、文字、马赛克/模糊/纯色遮盖，以及撤销重做。文字标注在点击位置原地输入，支持多行与中文输入法（随包提供 fcitx5 Qt 插件）。
+- 按钮提示：框选工具栏与标注工具栏按钮悬停会显示常驻操作说明。
 - 全屏截图：一次抓取整个虚拟桌面。
 - 当前窗口截图：抓取活动窗口所在区域。
 - 滚动长截图：框选区域后手动滚动页面，逐帧拼接成长图。
@@ -40,7 +41,7 @@ Linux X11 下的截屏工具，基于 Qt6 / C++17 编写。
 
 1. 框选后点“标注”，或完成长截图后在预览里直接标注。
 2. 左侧工具栏选择画笔、荧光笔、直线、箭头、矩形、椭圆、文字、马赛克、模糊或纯色遮盖。
-3. 颜色按钮选择颜色，粗细按钮切换线宽；文字工具会在松手后弹出输入框。
+3. 颜色按钮选择颜色，粗细按钮切换线宽；文字工具会在点击位置出现原地输入框，`Enter` 完成、`Shift+Enter` 换行、`Esc` 取消，失焦也会提交，输入框样式与最终标注一致。
 4. “选择”工具可点选标注并拖动移动，Delete 删除；Undo/Redo 或 `Ctrl+Z` / `Ctrl+Shift+Z` 撤销重做。
 5. 滚轮以光标为锚点缩放，长图标注始终记录在原图像素坐标中。
 6. 右侧按钮分别完成确认、保存、钉图和取消；确认/保存/钉图都会使用标注后的图像。
@@ -142,20 +143,21 @@ LUMESHOT_SCROLL_DEBUG=1 ./build/lumeshot
 
 - CMake 3.16+
 - 支持 C++17 的编译器
-- Qt 6.5+（Widgets、Gui、Network；运行单元测试还需 Test）
+- Qt 6.5+（Widgets、Gui、Gui Private、Network、DBus；运行单元测试还需 Test）
 - X11 与 XInput2 开发库
+- pkg-config 与 xkbcommon 开发库（构建随包 fcitx5 输入法插件）
 
 安装示例：
 
 ```bash
 # Debian / Ubuntu
-sudo apt install build-essential cmake libx11-dev libxi-dev qt6-base-dev
+sudo apt install build-essential cmake libx11-dev libxi-dev pkg-config libxkbcommon-dev qt6-base-dev
 
 # Fedora
-sudo dnf install gcc-c++ cmake libX11-devel libXi-devel qt6-qtbase-devel
+sudo dnf install gcc-c++ cmake libX11-devel libXi-devel pkgconf-pkg-config libxkbcommon-devel qt6-qtbase-devel
 
 # Arch Linux
-sudo pacman -S base-devel cmake libx11 libxi qt6-base
+sudo pacman -S base-devel cmake libx11 libxi pkgconf libxkbcommon qt6-base
 ```
 
 如果 Qt6 装在 `~/Qt/<version>/gcc_64`，CMake 会自动把最新的版本加入搜索路径。
@@ -191,7 +193,7 @@ cpack --config build/CPackConfig.cmake -B build/package
 
 - 版本号从 `CMakeLists.txt` 的 `project(... VERSION x.y.z)` 读取，只需要改这一处。
 - 程序、Qt 运行库和插件装到 `/opt/lumeshot`，`/usr/bin/lumeshot` 是指向它的软链接，不依赖系统 Qt 版本。
-- 运行库与插件由 CMake 的 Qt 官方部署脚本 `qt_generate_deploy_app_script` 收集；输入法插件显式包含，eglfs 与 networkinformation 插件排除。
+- 运行库与插件由 CMake 的 Qt 官方部署脚本 `qt_generate_deploy_app_script` 收集；Qt 的 ibus/compose 输入法插件显式包含，eglfs 与 networkinformation 插件排除；fcitx5 输入法插件由项目源码随包编译并安装到插件目录。
 - `Depends` 在 `CMakeLists.txt` 里手工声明，内置的 Qt / ICU 不计入依赖。
 - 安装：`sudo apt install ./build/package/lumeshot_0.3.0_amd64.deb`
 - 卸载：`sudo apt remove lumeshot`
@@ -255,9 +257,10 @@ src/
 ├── platform/                   X11 全局热键、XDG 开机自启
 ├── update/                     检查更新、下载与安装
 └── ui/                         界面层，按功能拆分
-    ├── common/                 绘制工具：选区边框、工具栏图标
+    ├── common/                 绘制工具：选区边框、工具栏图标、常驻悬浮提示
     ├── tray/                   系统托盘与无托盘回退窗口
     ├── selection/              全屏框选遮罩与选区工具栏
+    ├── editor/                 截图标注编辑器（含原地文字输入）
     ├── longcapture/            长截图边框、实时侧边栏、结果预览
     ├── pin/                    贴图钉图窗口
     └── settings/               设置对话框与快捷键录制控件
