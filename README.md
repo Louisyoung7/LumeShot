@@ -1,26 +1,77 @@
 # LumeShot
 
-Linux X11 下的截屏工具，基于 Qt6 / C++17 编写。
+[![Build](https://github.com/Louisyoung7/LumeShot/actions/workflows/build.yml/badge.svg)](https://github.com/Louisyoung7/LumeShot/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/Louisyoung7/LumeShot)](https://github.com/Louisyoung7/LumeShot/releases/latest)
+[![Platform](https://img.shields.io/badge/platform-Linux%20X11-lightgrey)](#已知限制)
+[![Qt](https://img.shields.io/badge/Qt-6.5%2B-41cd52)](https://www.qt.io/)
+[![C++](https://img.shields.io/badge/C%2B%2B-17-00599c)](https://isocpp.org/)
+[![License](https://img.shields.io/github/license/Louisyoung7/LumeShot)](LICENSE)
 
-支持区域截图、全屏截图、窗口截图、截图标注、滚动长截图和贴图钉图。
+Linux X11 下的轻量截图工具，基于 Qt6 / C++17 编写。支持区域截图、全屏截图、窗口截图、截图标注、滚动长截图和贴图钉图，常驻系统托盘，全局快捷键一键唤起。
 
-常驻系统托盘，全局快捷键一键唤起。
+## 为什么是 LumeShot
 
-## 功能
+很多截图工具要么太重，要么功能堆得太多，真正高频用的其实只有那么几个。LumeShot 的出发点很简单：**只做必要的功能，并且把它做轻、做快、做稳。**
 
-- 区域截图：全屏框选，保留选区，侧边工具栏提供确认、标注、保存、钉图、长截图、取消。
-- 截图标注：支持画笔、荧光笔、直线/箭头、矩形/椭圆、文字、马赛克/模糊/纯色遮盖，以及撤销重做。文字标注在点击位置原地输入，支持多行与中文输入法（随包提供 fcitx5 Qt 插件）。
-- 按钮提示：框选工具栏与标注工具栏按钮悬停会显示常驻操作说明。
-- 全屏截图：一次抓取整个虚拟桌面。
-- 当前窗口截图：抓取活动窗口所在区域。
-- 滚动长截图：框选区域后手动滚动页面，逐帧拼接成长图。
-- 贴图钉图：把截图固定在桌面最顶层，随用随看。
-- 全局热键：默认 `Ctrl+Alt+A`，在设置里点击按钮录制，录制时立即检测是否被占用。
-- 开机自启：可写入 XDG autostart，登录桌面时自动运行。
-- 系统托盘：托盘菜单提供全部入口；没有托盘时自动退回独立小窗口。
-- 自动处理：截图后自动复制到剪贴板、自动保存为 PNG。
-- 检查更新：在设置里检查新版本，可直接下载 deb 并通过系统授权窗口安装。
-- 配置持久化：通过 QSettings 保存，重启后保留。
+- **轻量**：原生 C++17 + Qt6 实现，程序体积小、启动快、常驻托盘占用低，不依赖 Electron 或浏览器内核。
+- **克制**：只保留高频刚需——区域 / 全屏 / 窗口截图、标注、滚动长截图、钉图、全局热键、开机自启。没有账号、没有云同步、没有广告和信息流。
+- **够快**：界面全部原生绘制；长截图的帧处理与拼接放在独立工作线程，200ms 抓一帧也不卡住界面，性能和响应没有明显负担。
+- **长截图不将就**：很多滚动长截图工具拼出来会重复、错位或夹杂空白。LumeShot 用重叠检测逐帧拼接，亮度变化、页头、动画、滚动条、横向抖动和到底回弹都能过滤，不可靠的帧直接丢弃而不是硬拼。
+- **中文输入开箱即用**：文字标注在点击位置原地输入，支持多行和中文输入法，输入框样式与最终标注一致；fcitx5 输入法插件随安装包提供。
+- **安装省心**：deb 包内置 Qt 运行库和插件，不依赖系统 Qt 版本，Ubuntu 22.04 / 24.04 装完即用；支持在设置里检查更新并下载安装。
+- **好排查**：运行日志写入文件；长截图支持导出逐帧数据并离线重放，拼接问题可以完整复现。
+
+## 功能特性
+
+- **区域截图**：全屏框选，保留选区，侧边工具栏提供确认、标注、保存、钉图、长截图、取消。
+- **截图标注**：支持画笔、荧光笔、直线/箭头、矩形/椭圆、文字、马赛克/模糊/纯色遮盖，以及撤销重做。文字标注在点击位置原地输入，支持多行与中文输入法（随包提供 fcitx5 Qt 插件）。
+- **按钮提示**：框选工具栏与标注工具栏按钮悬停会显示常驻操作说明。
+- **全屏截图**：一次抓取整个虚拟桌面。
+- **当前窗口截图**：抓取活动窗口所在区域。
+- **滚动长截图**：框选区域后手动滚动页面，逐帧拼接成长图。
+- **贴图钉图**：把截图固定在桌面最顶层，随用随看。
+- **全局热键**：默认 `Ctrl+Alt+A`，在设置里点击按钮录制，录制时立即检测是否被占用。
+- **开机自启**：可写入 XDG autostart，登录桌面时自动运行。
+- **系统托盘**：托盘菜单提供全部入口；没有托盘时自动退回独立小窗口。
+- **自动处理**：截图后自动复制到剪贴板、自动保存为 PNG。
+- **检查更新**：在设置里检查新版本，可直接下载 deb 并通过系统授权窗口安装。
+- **配置持久化**：通过 QSettings 保存，重启后保留。
+
+## 安装
+
+### 下载 deb 包
+
+从 [GitHub Releases](https://github.com/Louisyoung7/LumeShot/releases/latest) 下载对应版本的 deb 和校验文件，然后安装：
+
+```bash
+sha256sum -c checksums.sha256
+sudo apt install ./lumeshot_<版本>_amd64.deb
+lumeshot --version
+```
+
+卸载：
+
+```bash
+sudo apt remove lumeshot
+```
+
+查版本：
+
+```bash
+lumeshot --version
+# 或
+dpkg -s lumeshot | grep Version
+```
+
+安装包兼容 Ubuntu 22.04 / 24.04，依赖要求 glibc ≥ 2.34。
+
+### 从源码构建
+
+见下方[开发](#开发)章节，构建完成后运行：
+
+```bash
+./build/lumeshot
+```
 
 ## 使用说明
 
@@ -75,7 +126,106 @@ Linux X11 下的截屏工具，基于 Qt6 / C++17 编写。
 - 重新锚点的接缝处可能重复或跳过少量内容。
 - 重复纹理存在多个近似吻合的偏移时取重叠最大的结果，可能压缩重复内容。
 
-排查拼接问题时，打开调试导出后再复现一次：
+### 钉图
+
+| 操作 | 效果 |
+| --- | --- |
+| 按住左键拖动 | 移动贴图窗口 |
+| 滚轮 | 以光标为基准缩放 |
+| 双击 | 关闭 |
+| 右键 | 弹出菜单，可关闭 |
+
+贴图窗口始终置顶，边框画在图片外侧，不遮挡内容。长截图钉图先按屏幕适配初始大小，滚轮缩放始终基于拼接原图，放大后可查看原始细节。
+
+### 设置
+
+托盘菜单 → “设置…”，可修改：
+
+- 全局快捷键：点击按钮后按下新的组合键。
+  - 必须包含 Ctrl、Alt 或 Super。
+  - 支持字母、数字、F1-F24、方向键、编辑键和常用标点。
+  - `Esc` 取消录制，`Backspace` 或 `Delete` 清除当前快捷键。
+  - 录制时立即试注册，被系统或其他程序占用会就地弹窗提示。
+- 截图后自动复制到剪贴板。
+- 截图后自动保存为 PNG。
+- 自动保存目录：默认 `~/Pictures/LumeShot`。
+- 开机自动启动：登录桌面时自动运行，自启文件写入 `~/.config/autostart/lumeshot.desktop`。
+- 检查更新：查询 GitHub 最新 Release，发现新版本可下载 deb 并弹出系统授权窗口安装。
+
+自动复制和自动保存至少要开启一项。
+
+打开设置界面时会先释放全局热键，避免旧快捷键被自身拦截。
+
+### 键盘快捷键
+
+| 场景 | 按键 | 作用 |
+| --- | --- | --- |
+| 全局 | `Ctrl+Alt+A` | 开始区域截图（可修改） |
+| 框选 | `Enter` | 确认选区 |
+| 框选 | `Esc` | 取消截图 |
+| 长截图侧边栏 | `Enter` | 完成拼接 |
+| 长截图侧边栏 | `Esc` | 取消拼接 |
+| 长截图预览 | `Enter` | 确认结果 |
+| 长截图预览 | `Esc` | 取消结果 |
+
+## 配置与日志
+
+- 配置（QSettings）：`~/.config/LumeShot/LumeShot.conf`
+- 运行日志：`~/.local/share/LumeShot/logs/lumeshot.log`，info / warning / error 消息会写入这里；超过 1 MiB 时轮转为 `lumeshot.log.1`。可用环境变量换位置：
+
+```bash
+LUMESHOT_LOG_FILE=/tmp/lumeshot.log ./build/lumeshot
+```
+
+设为 `/dev/null` 可只保留控制台输出。
+
+## 开发
+
+### 环境依赖
+
+- CMake 3.16+
+- 支持 C++17 的编译器
+- Qt 6.5+（Widgets、Gui、Gui Private、Network、DBus；运行单元测试还需 Test）
+- X11 与 XInput2 开发库
+- pkg-config 与 xkbcommon 开发库（构建随包 fcitx5 输入法插件）
+
+安装示例：
+
+```bash
+# Debian / Ubuntu
+sudo apt install build-essential cmake libx11-dev libxi-dev pkg-config libxkbcommon-dev qt6-base-dev
+
+# Fedora
+sudo dnf install gcc-c++ cmake libX11-devel libXi-devel pkgconf-pkg-config libxkbcommon-devel qt6-qtbase-devel
+
+# Arch Linux
+sudo pacman -S base-devel cmake libx11 libxi pkgconf libxkbcommon qt6-base
+```
+
+如果 Qt6 装在 `~/Qt/<version>/gcc_64`，CMake 会自动把最新的版本加入搜索路径。
+
+### 构建与运行
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+./build/lumeshot
+./build/lumeshot --version    # 打印当前版本
+```
+
+### 单元测试
+
+测试只覆盖与界面无关的纯逻辑（拼接重叠检测、长截图会话状态机、版本比较、配置读写），无需图形环境：
+
+```bash
+ctest --test-dir build --output-on-failure
+```
+
+默认随 `BUILD_TESTING` 开启；只需构建主程序时可加 `-DBUILD_TESTING=OFF`。
+
+### 排查长截图问题
+
+打开调试导出后再复现一次：
 
 ```bash
 LUMESHOT_SCROLL_DEBUG=1 ./build/lumeshot
@@ -108,143 +258,7 @@ LUMESHOT_SCROLL_DEBUG=1 ./build/lumeshot
 | `height-limit` | 达到拼接高度上限，停止追加 |
 | `ignored` | 帧尺寸变化或为空，直接忽略 |
 
-
-### 钉图
-
-| 操作 | 效果 |
-| --- | --- |
-| 按住左键拖动 | 移动贴图窗口 |
-| 滚轮 | 以光标为基准缩放 |
-| 双击 | 关闭 |
-| 右键 | 弹出菜单，可关闭 |
-
-贴图窗口始终置顶，边框画在图片外侧，不遮挡内容。长截图钉图先按屏幕适配初始大小，滚轮缩放始终基于拼接原图，放大后可查看原始细节。
-
-### 设置
-
-托盘菜单 → “设置…”，可修改：
-
-- 全局快捷键：点击按钮后按下新的组合键。
-  - 必须包含 Ctrl、Alt 或 Super。
-  - 支持字母、数字、F1-F24、方向键、编辑键和常用标点。
-  - `Esc` 取消录制，`Backspace` 或 `Delete` 清除当前快捷键。
-  - 录制时立即试注册，被系统或其他程序占用会就地弹窗提示。
-- 截图后自动复制到剪贴板。
-- 截图后自动保存为 PNG。
-- 自动保存目录：默认 `~/Pictures/LumeShot`。
-- 开机自动启动：登录桌面时自动运行，自启文件写入 `~/.config/autostart/lumeshot.desktop`。
-- 检查更新：查询 GitHub 最新 Release，发现新版本可下载 deb 并弹出系统授权窗口安装。
-
-自动复制和自动保存至少要开启一项。
-
-打开设置界面时会先释放全局热键，避免旧快捷键被自身拦截。
-
-## 环境依赖
-
-- CMake 3.16+
-- 支持 C++17 的编译器
-- Qt 6.5+（Widgets、Gui、Gui Private、Network、DBus；运行单元测试还需 Test）
-- X11 与 XInput2 开发库
-- pkg-config 与 xkbcommon 开发库（构建随包 fcitx5 输入法插件）
-
-安装示例：
-
-```bash
-# Debian / Ubuntu
-sudo apt install build-essential cmake libx11-dev libxi-dev pkg-config libxkbcommon-dev qt6-base-dev
-
-# Fedora
-sudo dnf install gcc-c++ cmake libX11-devel libXi-devel pkgconf-pkg-config libxkbcommon-devel qt6-qtbase-devel
-
-# Arch Linux
-sudo pacman -S base-devel cmake libx11 libxi pkgconf libxkbcommon qt6-base
-```
-
-如果 Qt6 装在 `~/Qt/<version>/gcc_64`，CMake 会自动把最新的版本加入搜索路径。
-
-## 构建与运行
-
-```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j
-./build/lumeshot
-./build/lumeshot --version    # 打印当前版本
-```
-
-## 单元测试
-
-测试只覆盖与界面无关的纯逻辑（拼接重叠检测、长截图会话状态机、版本比较、配置读写），无需图形环境：
-
-```bash
-ctest --test-dir build --output-on-failure
-```
-
-默认随 `BUILD_TESTING` 开启；只需构建主程序时可加 `-DBUILD_TESTING=OFF`。
-
-## 打包 deb
-
-```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel "$(nproc)"
-cpack --config build/CPackConfig.cmake -B build/package
-```
-
-产物：`build/package/lumeshot_<版本>_<架构>.deb`
-
-- 版本号从 `CMakeLists.txt` 的 `project(... VERSION x.y.z)` 读取，只需要改这一处。
-- 程序、Qt 运行库和插件装到 `/opt/lumeshot`，`/usr/bin/lumeshot` 是指向它的软链接，不依赖系统 Qt 版本。
-- 运行库与插件由 CMake 的 Qt 官方部署脚本 `qt_generate_deploy_app_script` 收集；Qt 的 ibus/compose 输入法插件显式包含，eglfs 与 networkinformation 插件排除；fcitx5 输入法插件由项目源码随包编译并安装到插件目录。
-- `Depends` 在 `CMakeLists.txt` 里手工声明，内置的 Qt / ICU 不计入依赖。
-- 安装：`sudo apt install ./build/package/lumeshot_0.3.0_amd64.deb`
-- 卸载：`sudo apt remove lumeshot`
-- 查版本：`lumeshot --version` 或 `dpkg -s lumeshot | grep Version`
-
-## 版本号与发布
-
-版本号只有两个需要人工维护的地方，值必须一致：
-
-| 位置 | 形式 |
-| --- | --- |
-| `CMakeLists.txt` | `project(LumeShot VERSION 0.3.0 ...)` |
-| git tag | `v0.3.0` |
-
-发布流程：
-
-```bash
-# 1. 改版本号并提交
-#    CMakeLists.txt: project(LumeShot VERSION 0.3.0 LANGUAGES CXX)
-git commit -am "chore: 版本号 0.3.0"
-
-# 2. 打 tag 并推送，触发 CI
-git tag v0.3.0
-git push origin main
-git push origin v0.3.0
-
-# 3. CI 产出草稿 Release，本地补发布说明后发布
-gh release edit v0.3.0 --notes-file notes.md --draft=false
-```
-
-CI 行为（`.github/workflows/build.yml`）：
-
-- push 到 `main` 或提交 PR：构建并上传 deb 作为 artifact，不发布。
-- 推送 `v*` tag：先校验 tag 与 CMakeLists 版本一致，再构建；一致才创建草稿 Release 并附上 deb 和 sha256。
-- 发布说明由本地生成，CI 只提供 `generate_release_notes` 的初始内容，不带任何模型密钥。
-
-安装包兼容性：CI 在 Ubuntu 22.04 上构建，deb 依赖要求 glibc ≥ 2.34，可在 Ubuntu 22.04 / 24.04 安装。
-
-## 键盘快捷键
-
-| 场景 | 按键 | 作用 |
-| --- | --- | --- |
-| 全局 | `Ctrl+Alt+A` | 开始区域截图（可修改） |
-| 框选 | `Enter` | 确认选区 |
-| 框选 | `Esc` | 取消截图 |
-| 长截图侧边栏 | `Enter` | 完成拼接 |
-| 长截图侧边栏 | `Esc` | 取消拼接 |
-| 长截图预览 | `Enter` | 确认结果 |
-| 长截图预览 | `Esc` | 取消结果 |
-
-## 项目结构
+### 项目结构
 
 ```text
 src/
@@ -276,32 +290,68 @@ tests/                          单元测试，不依赖图形环境
 
 头文件统一使用从 `src` 出发的模块前缀路径，如 `app/xxx.h`、`ui/longcapture/xxx.h`。
 
+### 打包 deb
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel "$(nproc)"
+cpack --config build/CPackConfig.cmake -B build/package
+```
+
+产物：`build/package/lumeshot_<版本>_<架构>.deb`
+
+- 版本号从 `CMakeLists.txt` 的 `project(... VERSION x.y.z)` 读取，只需要改这一处。
+- 程序、Qt 运行库和插件装到 `/opt/lumeshot`，`/usr/bin/lumeshot` 是指向它的软链接，不依赖系统 Qt 版本。
+- 运行库与插件由 CMake 的 Qt 官方部署脚本 `qt_generate_deploy_app_script` 收集；Qt 的 ibus/compose 输入法插件显式包含，eglfs 与 networkinformation 插件排除；fcitx5 输入法插件由项目源码随包编译并安装到插件目录。
+- `Depends` 在 `CMakeLists.txt` 里手工声明，内置的 Qt / ICU 不计入依赖。
+
+### 版本号与发布流程
+
+版本号只有两个需要人工维护的地方，值必须一致：
+
+| 位置 | 形式 |
+| --- | --- |
+| `CMakeLists.txt` | `project(LumeShot VERSION 0.9.0 ...)` |
+| git tag | `v0.9.0` |
+
+发布流程：
+
+```bash
+# 1. 改版本号并提交
+#    CMakeLists.txt: project(LumeShot VERSION 0.9.0 LANGUAGES CXX)
+git commit -am "chore: 版本号 0.9.0"
+
+# 2. 打 tag 并推送，触发 CI
+git tag v0.9.0
+git push origin main
+git push origin v0.9.0
+
+# 3. CI 产出草稿 Release，本地补发布说明后发布
+gh release edit v0.9.0 --notes-file notes.md --draft=false
+```
+
+CI 行为（`.github/workflows/build.yml`）：
+
+- push 到 `main` 或提交 PR：构建并上传 deb 作为 artifact，不发布。
+- 推送 `v*` tag：先校验 tag 与 CMakeLists 版本一致，再构建；一致才创建草稿 Release 并附上 deb 和 sha256。
+- 发布说明由本地生成，CI 只提供 `generate_release_notes` 的初始内容，不带任何模型密钥。
+
 ## 已知限制
 
 - 仅支持 X11。Wayland 会话下会提示并退出，可用 `QT_QPA_PLATFORM=xcb` 尝试运行。
 - 长截图需要手动滚动页面，不做自动滚动。
 - 长截图依赖画面重叠匹配，纯色或大面积重复内容可能降低识别准确度。
 
-## 配置文件位置
+## 参与贡献
 
-配置由 QSettings 保存，默认路径：
+欢迎提交 Issue 和 Pull Request：
 
-```text
-~/.config/LumeShot/LumeShot.conf
-```
+1. Fork 本仓库并从 `main` 创建分支。
+2. 修改后在本地跑通构建与测试：`cmake --build build -j && ctest --test-dir build --output-on-failure`。
+3. 提交 PR 时说明改动目的与验证方式；涉及界面的改动建议附截图或录屏。
 
-## 日志文件
+遇到问题时，请尽量附上 `~/.local/share/LumeShot/logs/lumeshot.log`，长截图问题可附上调试导出目录。
 
-运行时的 info / warning / error 消息会写入用户数据目录，默认路径：
+## 许可证
 
-```text
-~/.local/share/LumeShot/logs/lumeshot.log
-```
-
-日志超过 1 MiB 时轮转为 `lumeshot.log.1`。需要换个位置时设置环境变量：
-
-```bash
-LUMESHOT_LOG_FILE=/tmp/lumeshot.log ./build/lumeshot
-```
-
-设为 `/dev/null` 可只保留控制台输出。长截图的逐帧导出仍由 `LUMESHOT_SCROLL_DEBUG` 控制，与这里的主日志互不覆盖。
+本项目采用 [MIT License](LICENSE)。
