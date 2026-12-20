@@ -7,7 +7,15 @@ project(LumeShot VERSION 0.9.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
+
+# 仅对项目自身代码开启警告，third_party 的 fcitx5 插件不在此列
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set(LUMESHOT_WARNINGS -Wall -Wextra)
+else()
+    set(LUMESHOT_WARNINGS)
+endif()
 
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
@@ -118,6 +126,7 @@ qt_add_resources(lumeshot "theme_resources"
 target_include_directories(lumeshot PRIVATE src)
 
 target_compile_definitions(lumeshot PRIVATE APP_VERSION="${PROJECT_VERSION}")
+target_compile_options(lumeshot PRIVATE ${LUMESHOT_WARNINGS})
 
 target_link_libraries(lumeshot PRIVATE
     Qt6::Widgets
@@ -254,9 +263,10 @@ add_executable(lumeshot-replay
     src/capture/stitch.cpp
 )
 target_include_directories(lumeshot-replay PRIVATE src)
+target_compile_options(lumeshot-replay PRIVATE ${LUMESHOT_WARNINGS})
 target_link_libraries(lumeshot-replay PRIVATE Qt6::Gui)
 
-# 单元测试：ctest --test-dir build --output-on-failure
+# 单元测试：ctest --preset release
 include(CTest)
 if(BUILD_TESTING)
     find_package(Qt6 6.5 REQUIRED COMPONENTS Test)

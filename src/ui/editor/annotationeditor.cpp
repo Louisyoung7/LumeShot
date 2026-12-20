@@ -857,6 +857,8 @@ bool AnnotationEditor::hitTest(const Annotation& annotation, const QPointF& posi
                                 ? qMax(12.0, stroke * 4.0)
                                 : qMax(7.0, stroke * 1.8);
     switch (annotation.tool) {
+    case Tool::Select:
+        return false;
     case Tool::Pen:
     case Tool::Highlighter:
     case Tool::Line:
@@ -898,6 +900,8 @@ void AnnotationEditor::drawOneAnnotation(QPainter& painter, const Annotation& an
     painter.setBrush(Qt::NoBrush);
 
     switch (annotation.tool) {
+    case Tool::Select:
+        break;
     case Tool::Pen:
         if (annotation.points.size() > 1)
             painter.drawPolyline(annotation.points.constData(), annotation.points.size());

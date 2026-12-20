@@ -44,8 +44,11 @@ jobs:
 
       - name: 配置并构建
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --parallel "$(nproc)"
+          cmake --preset release
+          cmake --build --preset release --parallel "$(nproc)"
+
+      - name: 运行单元测试
+        run: ctest --preset release
 
       - name: 打包 deb
         run: cpack --config build/CPackConfig.cmake -B build/package
@@ -90,6 +93,35 @@ jobs:
             build/package/*.deb
             build/package/checksums.sha256
           if-no-files-found: error
+
+  clang:
+    name: Clang 构建与测试
+    runs-on: ubuntu-22.04
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 安装系统依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libx11-dev libxi-dev dpkg-dev pkg-config libxkbcommon-dev
+
+      - name: 安装 Qt 6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          cache: true
+
+      - name: 配置并构建
+        run: |
+          cmake --preset release
+          cmake --build --preset release --parallel "$(nproc)"
+
+      - name: 运行单元测试
+        run: ctest --preset release
 
   release:
     name: 创建草稿 Release
