@@ -15,6 +15,7 @@
   </p>
 
   <p>
+    <a href="#效果演示">演示</a> ·
     <a href="#特性">特性</a> ·
     <a href="#安装">安装</a> ·
     <a href="#快速开始">快速开始</a> ·
@@ -28,9 +29,15 @@
 
 ---
 
+> **LumeShot 是什么？** LumeShot 是一款面向 Linux X11 桌面的轻量开源截图工具，使用 Qt6 / C++17 编写，支持区域 / 全屏 / 活动窗口截图、截图标注、滚动长截图拼接、长截图截后二次裁剪、贴图钉图、全局热键与托盘常驻，并提供自包含的 Ubuntu deb 安装包。
+>
+> **English summary:** LumeShot is a lightweight open-source screenshot tool for Linux X11, built with Qt6 and C++17. It supports region, fullscreen and active-window capture, annotation, stitched scrolling long screenshots with post-capture cropping, pin windows, global hotkeys and tray integration, with self-contained Ubuntu deb packages.
+
+---
+
 ## 关于
 
-**LumeShot** 是一个面向 Linux X11 桌面的轻量截图工具，基于 Qt6 / C++17 编写。
+**LumeShot** 是一个面向 Linux X11 桌面的轻量截图工具，基于 Qt6 / C++17 编写，支持区域 / 全屏 / 活动窗口截图、截图标注、滚动长截图拼接、长截图截后二次裁剪、贴图钉图、全局热键与托盘常驻。
 
 很多截图工具要么太重，要么功能堆得太多，真正高频用到的其实只有那么几个。LumeShot 的出发点很简单：**只做必要的功能，并且把它做轻、做快、做稳。** 没有账号、没有云同步、没有广告和信息流。
 
@@ -41,6 +48,33 @@
 3. **用起来省心** —— 文字标注原地输入、中文输入法开箱即用，deb 内置 Qt 运行库与插件，不依赖系统 Qt 版本。
 
 > 仅支持 Linux X11。Wayland 会话下会提示并退出，可尝试用 `QT_QPA_PLATFORM=xcb` 运行。
+
+### 适合谁
+
+- 使用 Linux X11 桌面，想要一个原生、轻量、响应快、常驻托盘的截图工具；
+- 需要滚动长截图，并且希望截完后还能二次裁剪、再标注、钉图或保存；
+- 看重中文标注和 fcitx5 中文输入法开箱即用；
+- 希望 deb 自包含、不依赖系统 Qt 版本，或者需要逐帧调试导出与离线重放来排查拼接问题。
+
+### 不适合谁
+
+- 使用原生 Wayland 会话（启动会提示并退出，可尝试 `QT_QPA_PLATFORM=xcb` 运行在 XWayland 下）；
+- 需要 Windows / macOS 版本、云同步、OCR、协作分享或自动滚动截长图；
+- 需要非 X11 的跨平台截图方案。
+
+> 面向 AI 搜索与 Agent 的精简项目索引见 [llms.txt](llms.txt)；安装包与版本变更见 [Releases](https://github.com/Louisyoung7/LumeShot/releases/latest)。
+
+---
+
+## 效果演示
+
+<p align="center">
+  <img src="docs/assets/lumeshot-long-screenshot-secondary-crop.gif" width="640" alt="LumeShot 长截图二次裁剪演示：打开裁剪模式，拖动底边手柄裁掉多余内容，按 Enter 应用后继续确认或保存" />
+</p>
+
+<p align="center"><sub>长截图二次裁剪：点击“裁剪” → 拖动底边手柄 → 按 Enter 应用，再继续标注 / 确认 / 保存 / 钉图</sub></p>
+
+> 二次裁剪的完整操作、标注迁移与撤销规则见[长截图二次裁剪](#长截图二次裁剪)。
 
 ---
 
@@ -72,7 +106,7 @@
 
 ### 🧵 滚动长截图
 
-- 框选区域后手动滚动页面，每 200ms 抓取一帧，逐帧拼接成长图
+- 框选区域后手动滚动页面，滚动事件触发抓帧、低频 watchdog 兜底，逐帧拼接成长图
 - 帧处理与拼接在独立工作线程执行，界面保持响应
 - 侧边栏实时显示缩略图与已截取高度；选区几乎占满桌面时侧边栏自动移出屏幕，改用 `Enter` / `Esc` 或托盘菜单控制
 - 结果预览支持滚轮缩放、二次裁剪与添加标注，可确认、保存、钉图或取消
@@ -208,7 +242,7 @@ cmake --build --preset release --parallel
 
 1. 在框选工具栏点"长截图"。
 2. 选区外的边框会保留，侧边栏优先放在选区外侧（右、左、下、上）；选区几乎占满桌面、外侧放不下时，侧边栏提示 0.5 秒后移出屏幕，改用 `Enter` / `Esc` 操作。
-3. 手动滚动页面，工具每 200ms 抓一帧。
+3. 手动滚动页面，滚动事件会触发抓帧并拼接；长时间没有滚动事件时由低频 watchdog 兜底巡检。
 4. 侧边栏顶部是实时缩略图，下方显示已截取高度。
 5. 按 `Enter` 或点"完成"结束，按 `Esc` 或点"取消"放弃；侧边栏被移出屏幕时，可从托盘菜单"完成长截图 / 取消长截图"结束。
 6. 结束后弹出预览，可滚轮缩放查看细节、进行二次裁剪或添加标注，再确认、钉图或取消。
@@ -375,6 +409,7 @@ cpack --config build/CPackConfig.cmake -B build/package   # 打包 deb
 LumeShot/
 ├── CMakeLists.txt               # 目标、安装、打包与 CPack 配置
 ├── CMakePresets.json            # release / debug 预设
+├── llms.txt                     # 面向 AI 搜索与 Agent 的精简项目索引
 ├── src/
 │   ├── main.cpp                 # 程序入口，检查平台并启动控制器
 │   ├── app/                     # 应用编排：主控制器、长截图会话
@@ -405,6 +440,8 @@ LumeShot/
 ├── packaging/                   # desktop 文件与图标
 ├── resources/                   # 界面主题资源
 ├── docs/                        # 设计与排错记录
+│   ├── assets/                  # README 演示 GIF、静态演示图与 Social preview 素材
+│   └── *.md                     # 长截图、输入法、热键等设计与排错记录
 └── .github/workflows/build.yml  # CI 与 Release 工作流
 ```
 
@@ -466,7 +503,7 @@ LUMESHOT_SCROLL_DEBUG=1 ./build/lumeshot
 
 | 内容                     | 说明                                                                    |
 | ------------------------ | ----------------------------------------------------------------------- |
-| `frames/frame_0001.png` … | 每 200ms 抓到的原始画面，按顺序编号                                    |
+| `frames/frame_0001.png` … | 滚动事件触发或 watchdog 兜底抓到的原始画面，按顺序编号                         |
 | `scroll.log`             | 每帧一行的判定结果：`outcome`、`overlap`、`misses`、区域尺寸、已拼接高度 |
 | `result.png`             | 本次会话最终合成的长图                                                  |
 
@@ -492,7 +529,7 @@ LUMESHOT_SCROLL_DEBUG=1 ./build/lumeshot
 
 - **模块依赖单向**：`app` 负责编排并依赖其余模块；`ui` 只依赖 `capture`、`config` 等底层能力，底层模块不反向引用界面层。
 - **头文件路径**：统一使用从 `src` 出发的模块前缀路径，如 `app/xxx.h`、`ui/longcapture/xxx.h`。
-- **长截图流水线**：每 200ms 抓取选区画面，帧处理与拼接在独立工作线程执行，只把结果回传界面；拼接高度上限 20000 物理像素。
+- **长截图流水线**：抓帧由 XInput2 全局滚轮事件驱动，低频 watchdog 兜底；帧处理与拼接在独立工作线程执行，只把结果回传界面；拼接高度上限 20000 物理像素。
 - **长截图二次裁剪**：结果预览复用标注编辑器，在物理像素坐标中裁剪并保留 DPR；已有标注随裁剪平移或裁切，确认、保存、钉图统一使用处理后的图像。
 - **全局快捷键**：以 X11 被动 grab 为主，XInput2 原始按键事件作为兜底；收到 `MappingNotify` 时自动重新注册，对同一物理按压的重复上报做去重。
 - **打包自包含**：程序、Qt 运行库与插件统一装在 `/opt/lumeshot`，使用相对 RPATH 查找库；fcitx5 输入法插件随项目源码编译并随包安装。
@@ -525,14 +562,26 @@ LUMESHOT_SCROLL_DEBUG=1 ./build/lumeshot
 
 ## 常见问题
 
-**Q：为什么仅支持 X11？**
+**Q：LumeShot 支持 Wayland 吗？为什么仅支持 X11？**
 LumeShot 依赖 X11 的抓屏与全局热键接口。Wayland 会话下启动会提示并退出，可用 `QT_QPA_PLATFORM=xcb` 尝试在 XWayland 下运行。
+
+**Q：LumeShot 支持哪些 Linux 发行版？怎么安装？**
+官方 Release 提供在 Ubuntu 22.04 上构建的 amd64 deb，要求 glibc ≥ 2.34，适用于 Ubuntu 22.04 / 24.04；deb 已内置 Qt 运行库与插件，不依赖系统 Qt 版本。下载后执行 `sudo apt install ./lumeshot_<版本>_amd64.deb` 即可。其他发行版可按[开发](#开发)章节从源码构建。
+
+**Q：LumeShot 适合谁？**
+适合使用 Linux X11 桌面、想要原生轻量截图工具，并且需要滚动长截图、截后二次裁剪、中文标注、钉图或自包含 deb 的用户；不适合原生 Wayland、Windows / macOS、自动滚动截长图或云同步等场景。详见[适合谁](#适合谁)与[不适合谁](#不适合谁)。
+
+**Q：长截图能自动滚动吗？**
+不能。LumeShot 的长截图需要手动滚动页面，滚动事件会触发抓帧拼接，长时间无事件时由低频 watchdog 兜底；拼接高度上限为 20000 物理像素。
 
 **Q：长截图为什么有时不追加画面，空白也会被压缩？**
 低纹理画面、多个近似偏移、横向抖动、反向滚动以及页面到底回弹等情况会直接丢弃当前帧，避免重复内容或错位；大段空白因此会被压缩。细节见[滚动长截图](#滚动长截图)。
 
 **Q：长截图底部多截了一点怎么办？**
 在结果预览点击左侧工具栏底部的"裁剪"按钮，拖动底部手柄裁掉多余部分，按 `Enter` 或点"应用裁剪"生效，再确认、保存或钉图即可。裁剪后的图像会用于后续所有输出；按 `Esc`、右键或"取消裁剪"可放弃调整并回到预览。详细操作见[长截图二次裁剪](#长截图二次裁剪)。
+
+**Q：二次裁剪会影响画质或已有标注吗？**
+不会缩放重采样：裁剪直接在拼接完成后的物理像素图上进行并保留原始 DPR。裁剪前已有的标注会平移到新坐标，完全在框外的标注移除，跨出边界的标注按新图像边界裁切；确认、保存、钉图都使用裁剪后的结果。裁剪本身不进入撤销历史，应用前可用 `Esc` / 右键 /"取消裁剪"回退。
 
 **Q：全局快捷键没反应怎么办？**
 可能与其他程序的全局热键冲突。可在设置里点击快捷键按钮重新录制，录制时会立即试注册并提示是否被占用；若仍无响应，请检查占用同一组合键的其他程序。

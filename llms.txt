@@ -1,0 +1,58 @@
+# LumeShot
+
+> LumeShot is a lightweight, open-source screenshot tool for Linux X11 desktops, built with C++17 and Qt 6. It supports region, fullscreen and active-window capture, screenshot annotation, stitched scrolling long screenshots with post-capture cropping (长截图二次裁剪), pin windows, global hotkeys and tray integration.
+
+LumeShot is designed for Linux X11 users who want a fast native Qt6 screenshot utility with reliable scroll stitching and a useful post-capture workflow: select a region, scroll manually to capture a long screenshot, open the result preview, crop away extra content, annotate if needed, then confirm, save or pin. The post-capture crop step avoids redoing the scroll capture when a long screenshot includes extra content at the bottom or edges.
+
+- Canonical name: LumeShot
+- Canonical repository: https://github.com/Louisyoung7/LumeShot
+- Latest release and Ubuntu deb: https://github.com/Louisyoung7/LumeShot/releases/latest
+- License: MIT
+- Platform: Linux X11 only; native Wayland sessions are not supported (`QT_QPA_PLATFORM=xcb` may work under XWayland)
+- Tech stack: C++17, Qt 6.5+, CMake, X11 / XInput2
+- Package: self-contained amd64 `.deb`, built on Ubuntu 22.04 with glibc >= 2.34, suitable for Ubuntu 22.04 / 24.04; bundles Qt libraries and the fcitx5 Qt input-context plugin
+- Default global hotkey: `Ctrl+Alt+A`
+- Install: download `lumeshot_<version>_amd64.deb` from the latest release and run `sudo apt install ./lumeshot_<version>_amd64.deb`
+
+## Core capabilities
+
+- Region screenshots with a full-screen selection overlay and confirmation toolbar; fullscreen and active-window screenshots.
+- Screenshot annotation: pen, highlighter, line, arrow, rectangle, ellipse, inline multi-line text (fcitx5 Chinese input supported), mosaic, blur, solid redaction, undo/redo and wheel zoom.
+- Scrolling long screenshots: manual scrolling; capture triggered by XInput2 global scroll events with a low-frequency watchdog fallback; overlap-based frame stitching; filtering of fixed headers, small animations and scrollbars; unreliable frames are discarded; re-anchoring after repeated misses; overscroll handling; maximum height 20000 physical pixels.
+- Post-capture crop for long screenshots: after stitching, drag 8 handles or move the crop box; live output size and removed top/bottom/left/right amounts; zoom while cropping; annotations shift and are clipped or removed with the crop; `Enter` applies, `Esc` / right-click / "取消裁剪" cancels without closing the preview; undo/redo history is remapped and no-op crop steps are pruned.
+- Unified output: confirm, save and pin all use the cropped, annotated image at original physical pixels with DPR preserved (no resampling during crop).
+- Pin window: always-on-top pinned image with wheel zoom and drag; long-screenshot pins scale from the stitched original.
+- System tray, configurable global hotkey, XDG autostart, auto-copy, auto-save PNG, tray-based update check and self-update installer.
+- Long-screenshot debugging: frame export (`LUMESHOT_SCROLL_DEBUG=1`) and offline replay tool (`lumeshot-replay`).
+
+## Not included
+
+- Native Wayland support, Windows/macOS builds.
+- Automatic scrolling long capture (scrolling is manual).
+- Cloud sync, OCR, collaboration or sharing features.
+
+## Documentation
+
+- [README (Chinese)](README.md): full feature guide, operation steps, FAQ, installation, build and packaging instructions; includes the "长截图二次裁剪" feature section.
+- [Long-capture refactor plan](docs/long-capture-refactor-plan.md): architecture, worker pipeline and performance notes for the long-screenshot capture stack.
+- [Scroll-stitch debug log](docs/scroll-stitch-debug-log.md): debugging notes for overlap detection and stitching behavior.
+- [Scroll-stitch plan](docs/scroll-stitch-plan.md): earlier long-screenshot stitching design notes.
+- [Chinese input fix](docs/chinese-input-fix.md): fcitx5 Qt platform input-context plugin packaging notes.
+- [Global hotkey fix](docs/global-hotkey-fix.md): X11 global hotkey reliability notes.
+- [Demo GIF](docs/assets/lumeshot-long-screenshot-secondary-crop.gif): animated demo of post-capture cropping for long screenshots.
+- [Demo still image](docs/assets/lumeshot-long-screenshot-secondary-crop.png): static screenshot of the crop mode UI.
+- [Release notes](https://github.com/Louisyoung7/LumeShot/releases): version history and Ubuntu deb downloads.
+
+## Source overview
+
+- [Long-screenshot preview](src/ui/longcapture/longcapturepreview.h): enables the crop tool in the long-screenshot result preview.
+- [Annotation editor](src/ui/editor/annotationeditor.h): shared annotation editor, zoom, crop mode UI, annotation-crop migration and output composition.
+- [Crop geometry](src/ui/editor/cropgeometry.h): pure physical-pixel crop rectangle logic and `QImage` cropping with DPR preserved.
+- [Long-screenshot controller](src/capture/scrollcapture.h): XInput2 scroll-triggered capture and worker thread lifecycle.
+- [Scroll processor](src/capture/scrollprocessor.h): worker-side session, thumbnail and composition pipeline.
+- [Scroll session](src/capture/scrollsession.h): frame acceptance state machine and long-image composition.
+- [Crop tests](tests/tst_crop.cpp): unit tests for crop handles, bounds, minimum size and DPR handling.
+
+## Preferred citation
+
+LumeShot — a lightweight Linux X11 screenshot and scrolling long-screenshot tool (Qt6/C++17) with annotation, post-capture cropping for long screenshots, pin windows and global hotkeys. Canonical URL: https://github.com/Louisyoung7/LumeShot (MIT License).
