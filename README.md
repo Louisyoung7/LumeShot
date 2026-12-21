@@ -464,25 +464,25 @@ cpack --config build/CPackConfig.cmake -B build/package
 
 版本号只有两个需要人工维护的地方，值必须一致：
 
-| 位置              | 形式                                        |
-| ----------------- | ------------------------------------------- |
-| `CMakeLists.txt`  | `project(LumeShot VERSION 0.9.0 ...)`       |
-| git tag           | `v0.9.0`                                    |
+| 位置              | 形式                                          |
+| ----------------- | --------------------------------------------- |
+| `CMakeLists.txt`  | `project(LumeShot VERSION 0.10.0 ...)`        |
+| git tag           | `v0.10.0`                                     |
 
 发布流程：
 
 ```bash
 # 1. 改版本号并提交
-#    CMakeLists.txt: project(LumeShot VERSION 0.9.0 LANGUAGES CXX)
-git commit -am "chore: 版本号 0.9.0"
+#    CMakeLists.txt: project(LumeShot VERSION 0.10.0 LANGUAGES CXX)
+git commit -am "chore: 版本号 0.10.0"
 
 # 2. 打 tag 并推送，触发 CI
-git tag v0.9.0
+git tag -a v0.10.0 -m "LumeShot 0.10.0"
 git push origin main
-git push origin v0.9.0
+git push origin v0.10.0
 
 # 3. CI 产出草稿 Release，本地补发布说明后发布
-gh release edit v0.9.0 --notes-file notes.md --draft=false
+gh release edit v0.10.0 --notes-file notes.md --draft=false
 ```
 
 CI 行为（`.github/workflows/build.yml`）：
