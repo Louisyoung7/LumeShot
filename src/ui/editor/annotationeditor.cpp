@@ -996,9 +996,9 @@ void AnnotationEditor::drawCropOverlay(QPainter& painter)
     auto toLogical = [this](int pixels) {
         return qMax(1, qRound(pixels / m_devicePixelRatio));
     };
-    QString text = QStringLiteral("%1 × %2")
-                       .arg(toLogical(cropRect.width()))
-                       .arg(toLogical(cropRect.height()));
+    const QString sizeText = QStringLiteral("%1 × %2")
+                                 .arg(toLogical(cropRect.width()))
+                                 .arg(toLogical(cropRect.height()));
     QStringList trimmed;
     const int top = cropRect.top();
     const int bottom = m_image.height() - cropRect.bottom() - 1;
@@ -1012,16 +1012,34 @@ void AnnotationEditor::drawCropOverlay(QPainter& painter)
         trimmed << QStringLiteral("左 %1").arg(toLogical(left));
     if (right > 0)
         trimmed << QStringLiteral("右 %1").arg(toLogical(right));
-    if (!trimmed.isEmpty())
-        text += QStringLiteral("  ·  裁去 ") + trimmed.join(QStringLiteral("  "));
+    const QString trimText = trimmed.isEmpty()
+                                 ? QString()
+                                 : QStringLiteral("裁去 ") + trimmed.join(QStringLiteral("  "));
 
     QFont font = painter.font();
     font.setPointSizeF(9.5);
     font.setWeight(QFont::DemiBold);
     painter.setFont(font);
     const QFontMetricsF metrics(font);
-    const qreal labelWidth = qCeil(metrics.horizontalAdvance(text)) + 18.0;
-    const qreal labelHeight = qCeil(metrics.height()) + 10.0;
+
+    // 长图缩得很小时优先折成两行；标签可借用图像与两侧工具栏之间的间隙。
+    const qreal safeInset = 8.0;
+    const qreal maxLabelWidth = qMax(80.0, imageBounds.width() + 2.0 * safeInset);
+    QString singleLine = sizeText;
+    if (!trimText.isEmpty())
+        singleLine += QStringLiteral("  ·  ") + trimText;
+    QStringList lines;
+    qreal contentWidth = metrics.horizontalAdvance(singleLine);
+    if (trimText.isEmpty() || contentWidth + 18.0 <= maxLabelWidth) {
+        lines << singleLine;
+    } else {
+        lines << sizeText << trimText;
+        contentWidth = qMax(metrics.horizontalAdvance(sizeText),
+                            metrics.horizontalAdvance(trimText));
+    }
+    const qreal lineHeight = qCeil(metrics.height());
+    const qreal labelWidth = qCeil(contentWidth) + 18.0;
+    const qreal labelHeight = lines.size() * lineHeight + 10.0;
 
     qreal labelY = crop.top() - labelHeight - 8.0;
     if (labelY < imageBounds.top() + 2.0)
@@ -1030,9 +1048,10 @@ void AnnotationEditor::drawCropOverlay(QPainter& painter)
         labelY = crop.top() + 8.0;
     labelY = qBound(imageBounds.top() + 2.0, labelY,
                     qMax(imageBounds.top() + 2.0, imageBounds.bottom() - 2.0 - labelHeight));
-    const qreal labelX = qBound(imageBounds.left() + 2.0, crop.left(),
-                                qMax(imageBounds.left() + 2.0,
-                                     imageBounds.right() - 2.0 - labelWidth));
+    const qreal safeLeft = imageBounds.left() - safeInset;
+    const qreal safeRight = imageBounds.right() + safeInset;
+    const qreal labelX = qBound(safeLeft, crop.left(),
+                                qMax(safeLeft, safeRight - labelWidth));
     const QRectF label(labelX, labelY, labelWidth, labelHeight);
 
     theme::paintSoftShadow(painter, label, 7, 6, 80);
@@ -1043,7 +1062,11 @@ void AnnotationEditor::drawCropOverlay(QPainter& painter)
     painter.setPen(QPen(QColor(255, 255, 255, 34), 1));
     painter.drawRoundedRect(label.adjusted(0.5, 0.5, -0.5, -0.5), 7, 7);
     painter.setPen(theme::textPrimary());
-    painter.drawText(label, Qt::AlignCenter, text);
+    for (int i = 0; i < lines.size(); ++i) {
+        const QRectF lineRect(label.left(), label.top() + 5.0 + i * lineHeight,
+                              label.width(), lineHeight);
+        painter.drawText(lineRect, Qt::AlignCenter, lines.at(i));
+    }
     painter.restore();
 }
 
