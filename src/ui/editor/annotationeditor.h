@@ -2,6 +2,7 @@
 #pragma once
 
 #include "ui/common/hovertooltip.h"
+#include "ui/editor/cropgeometry.h"
 
 #include <QColor>
 #include <QElapsedTimer>
@@ -16,6 +17,7 @@ class InlineTextEdit;
 class QEvent;
 class QKeyEvent;
 class QMouseEvent;
+class QPainter;
 class QPaintEvent;
 class QWheelEvent;
 
@@ -53,10 +55,12 @@ public:
         Redo,
         Delete,
         Color,
-        Width
+        Width,
+        Crop
     };
 
-    AnnotationEditor(const QPixmap& source, const QRect& available, QWidget* parent = nullptr);
+    AnnotationEditor(const QPixmap& source, const QRect& available,
+                     QWidget* parent = nullptr, bool cropEnabled = false);
 
     // 返回标注合成后的图像，尺寸与输入截图一致。
     QPixmap result() const;
@@ -88,9 +92,18 @@ private:
         int id = -1;
     };
 
-    enum class ActionButton { None = -1, Confirm = 0, Save = 1, Pin = 2, Cancel = 3 };
+    enum class ActionButton {
+        None = -1,
+        Confirm = 0,
+        Save = 1,
+        Pin = 2,
+        Cancel = 3,
+        ApplyCrop = 4,
+        CancelCrop = 5
+    };
 
     void applyDisplaySize();
+    void resetViewForImage(bool recenter);
     void rebuildDisplayCache();
     void requestCanvasUpdate();
     QRect imageRect() const;
@@ -103,6 +116,17 @@ private:
     QString toolButtonTooltip(ToolButton button) const;
     QString actionButtonTooltip(ActionButton button) const;
     QPointF displayToImage(const QPointF& position) const;
+    QPointF displayToCropImage(const QPointF& position) const;
+    QRectF cropDisplayRect() const;
+    QPointF cropHandleCenter(CropRect::Handle handle) const;
+    CropRect::Handle cropHandleAt(const QPointF& position) const;
+    Qt::CursorShape cropCursorAt(const QPoint& position, CropRect::Handle handle) const;
+    void updateCropHover(const QPoint& position, const QPoint& globalPos);
+    void drawCropOverlay(QPainter& painter);
+    void enterCropMode();
+    void exitCropMode();
+    void applyCrop();
+    void transformAnnotationsForCrop(QVector<Annotation>& annotations, const QRect& cropRect);
     QRect inlineEditorRect(const QPointF& imagePos) const;
     void beginTextAnnotation(const QPointF& imagePos);
     void finishTextAnnotation(bool commit);
@@ -135,6 +159,7 @@ private:
     QSize m_baseSize;
     QSize m_displaySize;
     qreal m_zoom = 1.0;
+    QRect m_available;
 
     Tool m_tool = Tool::Pen;
     QColor m_color = QColor(0xff, 0x4d, 0x4f);
@@ -163,4 +188,13 @@ private:
     bool m_moving = false;
     bool m_moved = false;
     bool m_windowDragging = false;
+
+    bool m_cropEnabled = false;
+    bool m_cropMode = false;
+    CropRect m_crop {QSize(1, 1)};
+    CropRect m_cropAtPress {QSize(1, 1)};
+    CropRect::Handle m_cropDragHandle = CropRect::Handle::None;
+    CropRect::Handle m_cropHoveredHandle = CropRect::Handle::None;
+    bool m_cropDragging = false;
+    QPointF m_cropDragStart;
 };

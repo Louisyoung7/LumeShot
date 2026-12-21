@@ -43,10 +43,14 @@ constexpr qreal kMinZoom = 0.1;
 constexpr qreal kMaxZoom = 8.0;
 constexpr qreal kMaxWidthRatio = 0.68;
 constexpr qreal kMaxHeightRatio = 0.82;
+constexpr qreal kCropHandleSize = 9.0;
+constexpr qreal kCropEdgeHit = 7.0;
+constexpr qreal kCropCornerHit = 10.0;
 
-int toolButtonCount()
+int toolButtonCount(bool cropEnabled)
 {
-    return static_cast<int>(AnnotationEditor::ToolButton::Width) + 1;
+    return cropEnabled ? static_cast<int>(AnnotationEditor::ToolButton::Crop) + 1
+                       : static_cast<int>(AnnotationEditor::ToolButton::Width) + 1;
 }
 
 int leftToolbarWidth()
@@ -54,9 +58,9 @@ int leftToolbarWidth()
     return kPad * 2 + kColumns * kButton + (kColumns - 1) * kButtonGap;
 }
 
-int leftToolbarHeight()
+int leftToolbarHeight(bool cropEnabled)
 {
-    const int rows = (toolButtonCount() + kColumns - 1) / kColumns;
+    const int rows = (toolButtonCount(cropEnabled) + kColumns - 1) / kColumns;
     return kPad * 2 + rows * kButton + (rows - 1) * kButtonGap;
 }
 
@@ -97,6 +101,8 @@ bool isActiveToolButton(AnnotationEditor::ToolButton button, AnnotationEditor::T
         return tool == Tool::Blur;
     case Button::Solid:
         return tool == Tool::Solid;
+    case Button::Crop:
+        return false;
     default:
         return false;
     }
@@ -448,6 +454,9 @@ void drawToolIcon(QPainter& painter, const QRect& area, AnnotationEditor::ToolBu
         }
         break;
     }
+    case AnnotationEditor::ToolButton::Crop:
+        toolbaricons::drawCropIcon(painter, area, color);
+        break;
     }
 }
 
@@ -546,7 +555,8 @@ protected:
     }
 };
 
-AnnotationEditor::AnnotationEditor(const QPixmap& source, const QRect& available, QWidget* parent)
+AnnotationEditor::AnnotationEditor(const QPixmap& source, const QRect& available,
+                                   QWidget* parent, bool cropEnabled)
     : QWidget(parent)
     , m_source(source)
     , m_image(source.isNull() ? QImage(1, 1, QImage::Format_ARGB32_Premultiplied)
@@ -554,6 +564,10 @@ AnnotationEditor::AnnotationEditor(const QPixmap& source, const QRect& available
 {
     m_devicePixelRatio = source.devicePixelRatio() > 0.0 ? source.devicePixelRatio() : 1.0;
     m_image.setDevicePixelRatio(m_devicePixelRatio);
+    m_cropEnabled = cropEnabled;
+    m_available = available;
+    m_crop = CropRect(m_image.size());
+    m_cropAtPress = m_crop;
 
     setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool
                    | Qt::X11BypassWindowManagerHint);
@@ -568,10 +582,23 @@ AnnotationEditor::AnnotationEditor(const QPixmap& source, const QRect& available
     m_textEditor->commitRequested = [this] { finishTextAnnotation(true); };
     m_textEditor->cancelRequested = [this] { finishTextAnnotation(false); };
 
-    const QSize logical = source.isNull()
-                              ? QSize(1, 1)
-                              : QSize(qMax(1, qRound(source.width() / m_devicePixelRatio)),
-                                      qMax(1, qRound(source.height() / m_devicePixelRatio)));
+    resetViewForImage(false);
+}
+
+void AnnotationEditor::resetViewForImage(bool recenter)
+{
+    const QRect previousGeometry = geometry();
+    QRect available = m_available;
+    if (recenter) {
+        QScreen* screen = QGuiApplication::screenAt(previousGeometry.center());
+        if (!screen)
+            screen = QGuiApplication::screenAt(m_available.center());
+        if (screen)
+            available = screen->availableGeometry();
+    }
+
+    const QSize logical(qMax(1, qRound(m_image.width() / m_devicePixelRatio)),
+                        qMax(1, qRound(m_image.height() / m_devicePixelRatio)));
     const int usableWidth = qMax(160, available.width() - leftToolbarWidth() - actionToolbarWidth()
                                           - 2 * kMargin - 2 * kFrame - 2 * kGap);
     const int usableHeight = qMax(160, available.height() - 2 * kMargin - 2 * kFrame);
@@ -582,8 +609,22 @@ AnnotationEditor::AnnotationEditor(const QPixmap& source, const QRect& available
     m_baseSize.setWidth(qMax(1, m_baseSize.width()));
     m_baseSize.setHeight(qMax(1, m_baseSize.height()));
     m_displaySize = m_baseSize;
+    m_zoom = 1.0;
     applyDisplaySize();
     rebuildDisplayCache();
+
+    if (!recenter)
+        return;
+
+    QRect target(QPoint(0, 0), size());
+    target.moveCenter(previousGeometry.center());
+    if (!available.isEmpty()) {
+        target.setLeft(qBound(available.left(), target.left(),
+                              qMax(available.left(), available.right() - target.width() + 1)));
+        target.setTop(qBound(available.top(), target.top(),
+                             qMax(available.top(), available.bottom() - target.height() + 1)));
+    }
+    move(target.topLeft());
 }
 
 void AnnotationEditor::applyDisplaySize()
@@ -591,7 +632,7 @@ void AnnotationEditor::applyDisplaySize()
     const int width = 2 * kMargin + 2 * kFrame + leftToolbarWidth() + 2 * kGap
                       + m_displaySize.width() + actionToolbarWidth();
     const int contentHeight = qMax(m_displaySize.height() + 2 * kFrame,
-                                   qMax(leftToolbarHeight(), actionToolbarHeight()));
+                                   qMax(leftToolbarHeight(m_cropEnabled), actionToolbarHeight()));
     setFixedSize(width, contentHeight + 2 * kMargin);
 }
 
@@ -636,7 +677,7 @@ QRect AnnotationEditor::imageRect() const
 
 QRect AnnotationEditor::leftToolbarRect() const
 {
-    return QRect(kMargin, kMargin, leftToolbarWidth(), leftToolbarHeight());
+    return QRect(kMargin, kMargin, leftToolbarWidth(), leftToolbarHeight(m_cropEnabled));
 }
 
 QRect AnnotationEditor::actionToolbarRect() const
@@ -661,13 +702,18 @@ QRect AnnotationEditor::toolButtonRect(ToolButton button) const
 QRect AnnotationEditor::actionButtonRect(ActionButton button) const
 {
     const QRect bar = actionToolbarRect();
-    const int offset = kPad + static_cast<int>(button) * (kButton + kButtonGap);
+    int slot = static_cast<int>(button);
+    if (button == ActionButton::ApplyCrop)
+        slot = 1;
+    else if (button == ActionButton::CancelCrop)
+        slot = 2;
+    const int offset = kPad + slot * (kButton + kButtonGap);
     return QRect(bar.x() + kPad, bar.y() + offset, kButton, kButton);
 }
 
 AnnotationEditor::ToolButton AnnotationEditor::toolButtonAt(const QPoint& position) const
 {
-    for (int i = 0; i < toolButtonCount(); ++i) {
+    for (int i = 0; i < toolButtonCount(m_cropEnabled); ++i) {
         const auto button = static_cast<ToolButton>(i);
         if (toolButtonRect(button).contains(position))
             return button;
@@ -677,6 +723,13 @@ AnnotationEditor::ToolButton AnnotationEditor::toolButtonAt(const QPoint& positi
 
 AnnotationEditor::ActionButton AnnotationEditor::actionButtonAt(const QPoint& position) const
 {
+    if (m_cropMode) {
+        for (ActionButton button : {ActionButton::ApplyCrop, ActionButton::CancelCrop}) {
+            if (actionButtonRect(button).contains(position))
+                return button;
+        }
+        return ActionButton::None;
+    }
     for (ActionButton button : {ActionButton::Confirm, ActionButton::Save, ActionButton::Pin,
                                 ActionButton::Cancel}) {
         if (actionButtonRect(button).contains(position))
@@ -720,6 +773,8 @@ QString AnnotationEditor::toolButtonTooltip(ToolButton button) const
         return QStringLiteral("颜色：选择画笔、文字和遮盖的颜色");
     case ToolButton::Width:
         return QStringLiteral("粗细：切换标注线条宽度");
+    case ToolButton::Crop:
+        return QStringLiteral("裁剪：拖动边缘或角调整保留区域，Enter 应用，Esc 取消");
     }
     return {};
 }
@@ -735,6 +790,10 @@ QString AnnotationEditor::actionButtonTooltip(ActionButton button) const
         return QStringLiteral("钉图：把标注后的截图固定在桌面顶层");
     case ActionButton::Cancel:
         return QStringLiteral("取消：丢弃标注并关闭窗口");
+    case ActionButton::ApplyCrop:
+        return QStringLiteral("应用裁剪：保留框内区域（Enter）");
+    case ActionButton::CancelCrop:
+        return QStringLiteral("取消裁剪：放弃本次裁剪调整（Esc）");
     default:
         return {};
     }
@@ -747,6 +806,381 @@ QPointF AnnotationEditor::displayToImage(const QPointF& position) const
     const qreal y = (position.y() - image.top()) * m_image.height() / qreal(qMax(1, image.height()));
     return QPointF(qBound(0.0, x, qreal(qMax(0, m_image.width() - 1))),
                    qBound(0.0, y, qreal(qMax(0, m_image.height() - 1))));
+}
+
+QPointF AnnotationEditor::displayToCropImage(const QPointF& position) const
+{
+    const QRect image = imageRect();
+    const qreal x = (position.x() - image.left()) * m_image.width() / qreal(qMax(1, image.width()));
+    const qreal y = (position.y() - image.top()) * m_image.height() / qreal(qMax(1, image.height()));
+    return QPointF(x, y);
+}
+
+QRectF AnnotationEditor::cropDisplayRect() const
+{
+    const QRect image = imageRect();
+    const QRect crop = m_crop.rect();
+    const qreal scaleX = image.width() / qreal(qMax(1, m_image.width()));
+    const qreal scaleY = image.height() / qreal(qMax(1, m_image.height()));
+    return QRectF(image.left() + crop.x() * scaleX, image.top() + crop.y() * scaleY,
+                  crop.width() * scaleX, crop.height() * scaleY);
+}
+
+QPointF AnnotationEditor::cropHandleCenter(CropRect::Handle handle) const
+{
+    const QRectF crop = cropDisplayRect();
+    const qreal centerX = crop.left() + crop.width() / 2.0;
+    const qreal centerY = crop.top() + crop.height() / 2.0;
+    switch (handle) {
+    case CropRect::Handle::TopLeft:
+        return crop.topLeft();
+    case CropRect::Handle::Top:
+        return QPointF(centerX, crop.top());
+    case CropRect::Handle::TopRight:
+        return crop.topRight();
+    case CropRect::Handle::Right:
+        return QPointF(crop.right(), centerY);
+    case CropRect::Handle::BottomRight:
+        return crop.bottomRight();
+    case CropRect::Handle::Bottom:
+        return QPointF(centerX, crop.bottom());
+    case CropRect::Handle::BottomLeft:
+        return crop.bottomLeft();
+    case CropRect::Handle::Left:
+        return QPointF(crop.left(), centerY);
+    case CropRect::Handle::Move:
+        return QPointF(centerX, centerY);
+    case CropRect::Handle::None:
+        return {};
+    }
+    return {};
+}
+
+CropRect::Handle AnnotationEditor::cropHandleAt(const QPointF& position) const
+{
+    if (!m_cropMode || m_crop.rect().isEmpty())
+        return CropRect::Handle::None;
+
+    const QRectF crop = cropDisplayRect();
+    for (CropRect::Handle handle : {CropRect::Handle::TopLeft, CropRect::Handle::TopRight,
+                                    CropRect::Handle::BottomRight,
+                                    CropRect::Handle::BottomLeft}) {
+        const QPointF center = cropHandleCenter(handle);
+        if (qAbs(position.x() - center.x()) <= kCropCornerHit
+            && qAbs(position.y() - center.y()) <= kCropCornerHit) {
+            return handle;
+        }
+    }
+
+    const qreal x = position.x();
+    const qreal y = position.y();
+    const bool withinX = x >= crop.left() - kCropEdgeHit && x <= crop.right() + kCropEdgeHit;
+    const bool withinY = y >= crop.top() - kCropEdgeHit && y <= crop.bottom() + kCropEdgeHit;
+    if (withinX) {
+        if (qAbs(y - crop.top()) <= kCropEdgeHit)
+            return CropRect::Handle::Top;
+        if (qAbs(y - crop.bottom()) <= kCropEdgeHit)
+            return CropRect::Handle::Bottom;
+    }
+    if (withinY) {
+        if (qAbs(x - crop.left()) <= kCropEdgeHit)
+            return CropRect::Handle::Left;
+        if (qAbs(x - crop.right()) <= kCropEdgeHit)
+            return CropRect::Handle::Right;
+    }
+    if (crop.contains(position))
+        return CropRect::Handle::Move;
+    return CropRect::Handle::None;
+}
+
+Qt::CursorShape AnnotationEditor::cropCursorAt(const QPoint& position,
+                                               CropRect::Handle handle) const
+{
+    switch (handle) {
+    case CropRect::Handle::TopLeft:
+    case CropRect::Handle::BottomRight:
+        return Qt::SizeFDiagCursor;
+    case CropRect::Handle::TopRight:
+    case CropRect::Handle::BottomLeft:
+        return Qt::SizeBDiagCursor;
+    case CropRect::Handle::Top:
+    case CropRect::Handle::Bottom:
+        return Qt::SizeVerCursor;
+    case CropRect::Handle::Left:
+    case CropRect::Handle::Right:
+        return Qt::SizeHorCursor;
+    case CropRect::Handle::Move:
+        return Qt::SizeAllCursor;
+    case CropRect::Handle::None:
+        break;
+    }
+    if (leftToolbarRect().contains(position) || actionToolbarRect().contains(position)
+        || imageRect().contains(position)) {
+        return Qt::ArrowCursor;
+    }
+    return Qt::OpenHandCursor;
+}
+
+void AnnotationEditor::updateCropHover(const QPoint& position, const QPoint& globalPos)
+{
+    if (!m_cropMode)
+        return;
+
+    const ActionButton hoveredAction = actionToolbarRect().contains(position)
+                                           ? actionButtonAt(position)
+                                           : ActionButton::None;
+    const CropRect::Handle hoveredHandle = m_cropDragging ? m_cropDragHandle
+                                                          : cropHandleAt(position);
+    const bool handleChanged = hoveredHandle != m_cropHoveredHandle;
+    const bool actionChanged = hoveredAction != m_hoveredAction;
+    m_cropHoveredHandle = hoveredHandle;
+    m_hoveredAction = hoveredAction;
+    setCursor(hoveredAction != ActionButton::None
+                  ? Qt::PointingHandCursor
+                  : cropCursorAt(position, hoveredHandle));
+
+    if (hoveredAction != ActionButton::None)
+        m_tooltip->showText(globalPos, actionButtonTooltip(hoveredAction));
+    else
+        m_tooltip->hideText();
+
+    if (handleChanged)
+        update(imageRect());
+    if (actionChanged)
+        update(actionToolbarRect());
+}
+
+void AnnotationEditor::drawCropOverlay(QPainter& painter)
+{
+    const QRect image = imageRect();
+    const QRectF imageBounds(image);
+    const QRectF crop = cropDisplayRect();
+    const QColor shade(0, 0, 0, 125);
+
+    // 外侧暗化只覆盖图像区域，不压暗工具栏。
+    painter.save();
+    painter.setClipRect(imageBounds);
+    painter.fillRect(QRectF(imageBounds.left(), imageBounds.top(), imageBounds.width(),
+                            crop.top() - imageBounds.top()), shade);
+    painter.fillRect(QRectF(imageBounds.left(), crop.bottom(), imageBounds.width(),
+                            imageBounds.bottom() - crop.bottom()), shade);
+    painter.fillRect(QRectF(imageBounds.left(), crop.top(), crop.left() - imageBounds.left(),
+                            crop.height()), shade);
+    painter.fillRect(QRectF(crop.right(), crop.top(), imageBounds.right() - crop.right(),
+                            crop.height()), shade);
+    painter.restore();
+
+    painter.save();
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(QColor(255, 255, 255, 150), 3.0));
+    painter.drawRect(crop);
+    painter.setPen(QPen(theme::accent(), 1.5));
+    painter.drawRect(crop);
+
+    const qreal half = kCropHandleSize / 2.0;
+    for (CropRect::Handle handle : {CropRect::Handle::TopLeft, CropRect::Handle::Top,
+                                    CropRect::Handle::TopRight, CropRect::Handle::Right,
+                                    CropRect::Handle::BottomRight, CropRect::Handle::Bottom,
+                                    CropRect::Handle::BottomLeft, CropRect::Handle::Left}) {
+        const QPointF center = cropHandleCenter(handle);
+        const QRectF face(center.x() - half, center.y() - half, kCropHandleSize,
+                          kCropHandleSize);
+        const bool active = m_cropDragging ? handle == m_cropDragHandle
+                                           : handle == m_cropHoveredHandle;
+        painter.setPen(QPen(theme::accent(), 1.5));
+        painter.setBrush(active ? theme::accent() : QColor(245, 247, 250, 245));
+        painter.drawRoundedRect(face, 2.5, 2.5);
+    }
+
+    const QRect cropRect = m_crop.rect();
+    auto toLogical = [this](int pixels) {
+        return qMax(1, qRound(pixels / m_devicePixelRatio));
+    };
+    QString text = QStringLiteral("%1 × %2")
+                       .arg(toLogical(cropRect.width()))
+                       .arg(toLogical(cropRect.height()));
+    QStringList trimmed;
+    const int top = cropRect.top();
+    const int bottom = m_image.height() - cropRect.bottom() - 1;
+    const int left = cropRect.left();
+    const int right = m_image.width() - cropRect.right() - 1;
+    if (top > 0)
+        trimmed << QStringLiteral("上 %1").arg(toLogical(top));
+    if (bottom > 0)
+        trimmed << QStringLiteral("下 %1").arg(toLogical(bottom));
+    if (left > 0)
+        trimmed << QStringLiteral("左 %1").arg(toLogical(left));
+    if (right > 0)
+        trimmed << QStringLiteral("右 %1").arg(toLogical(right));
+    if (!trimmed.isEmpty())
+        text += QStringLiteral("  ·  裁去 ") + trimmed.join(QStringLiteral("  "));
+
+    QFont font = painter.font();
+    font.setPointSizeF(9.5);
+    font.setWeight(QFont::DemiBold);
+    painter.setFont(font);
+    const QFontMetricsF metrics(font);
+    const qreal labelWidth = qCeil(metrics.horizontalAdvance(text)) + 18.0;
+    const qreal labelHeight = qCeil(metrics.height()) + 10.0;
+
+    qreal labelY = crop.top() - labelHeight - 8.0;
+    if (labelY < imageBounds.top() + 2.0)
+        labelY = crop.bottom() + 8.0;
+    if (labelY + labelHeight > imageBounds.bottom() - 2.0)
+        labelY = crop.top() + 8.0;
+    labelY = qBound(imageBounds.top() + 2.0, labelY,
+                    qMax(imageBounds.top() + 2.0, imageBounds.bottom() - 2.0 - labelHeight));
+    const qreal labelX = qBound(imageBounds.left() + 2.0, crop.left(),
+                                qMax(imageBounds.left() + 2.0,
+                                     imageBounds.right() - 2.0 - labelWidth));
+    const QRectF label(labelX, labelY, labelWidth, labelHeight);
+
+    theme::paintSoftShadow(painter, label, 7, 6, 80);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(14, 15, 20, 215));
+    painter.drawRoundedRect(label, 7, 7);
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(QColor(255, 255, 255, 34), 1));
+    painter.drawRoundedRect(label.adjusted(0.5, 0.5, -0.5, -0.5), 7, 7);
+    painter.setPen(theme::textPrimary());
+    painter.drawText(label, Qt::AlignCenter, text);
+    painter.restore();
+}
+
+void AnnotationEditor::enterCropMode()
+{
+    if (!m_cropEnabled || m_cropMode)
+        return;
+    if (m_textEditing)
+        finishTextAnnotation(true);
+
+    m_cropMode = true;
+    m_crop = CropRect(m_image.size());
+    m_cropAtPress = m_crop;
+    m_cropDragging = false;
+    m_cropDragHandle = CropRect::Handle::None;
+    m_cropHoveredHandle = CropRect::Handle::None;
+    m_cropDragStart = QPointF();
+
+    m_draft = Annotation();
+    m_drawing = false;
+    m_moving = false;
+    m_moved = false;
+    m_selectedIndex = -1;
+    m_hasPressedTool = false;
+    m_hasHoveredTool = false;
+    m_hasPressedAction = false;
+    m_hoveredAction = ActionButton::None;
+    m_pressedAction = ActionButton::None;
+    m_tooltip->hideText();
+    setCursor(Qt::ArrowCursor);
+    update();
+}
+
+void AnnotationEditor::exitCropMode()
+{
+    if (!m_cropMode)
+        return;
+
+    m_cropMode = false;
+    m_cropDragging = false;
+    m_cropDragHandle = CropRect::Handle::None;
+    m_cropHoveredHandle = CropRect::Handle::None;
+    m_hasPressedAction = false;
+    m_pressedAction = ActionButton::None;
+    m_hoveredAction = ActionButton::None;
+    m_tooltip->hideText();
+    setCursor(Qt::CrossCursor);
+    update();
+}
+
+void AnnotationEditor::transformAnnotationsForCrop(QVector<Annotation>& annotations,
+                                                   const QRect& cropRect)
+{
+    const QPointF offset(cropRect.topLeft());
+    const QRectF newBounds(QPointF(0, 0), QSizeF(m_image.width(), m_image.height()));
+    for (int i = annotations.size() - 1; i >= 0; --i) {
+        Annotation& annotation = annotations[i];
+        for (QPointF& point : annotation.points)
+            point -= offset;
+        if (annotation.points.isEmpty() || !annotationBounds(annotation).intersects(newBounds))
+            annotations.removeAt(i);
+    }
+}
+
+void AnnotationEditor::applyCrop()
+{
+    if (!m_cropMode)
+        return;
+    if (m_crop.isFullImage()) {
+        exitCropMode();
+        return;
+    }
+
+    const QRect cropRect = m_crop.rect();
+    const QImage cropped = cropImage(m_image, cropRect);
+    if (cropped.isNull()) {
+        exitCropMode();
+        return;
+    }
+
+    m_image = cropped;
+    m_image.setDevicePixelRatio(m_devicePixelRatio);
+    m_source = QPixmap::fromImage(m_image);
+    m_source.setDevicePixelRatio(m_devicePixelRatio);
+    m_effectCache.clear();
+
+    // 标注坐标与撤销/重做快照统一迁移到裁剪后的坐标系，完全在框外的标注移除。
+    transformAnnotationsForCrop(m_annotations, cropRect);
+    for (QVector<Annotation>& snapshot : m_undoStack)
+        transformAnnotationsForCrop(snapshot, cropRect);
+    for (QVector<Annotation>& snapshot : m_redoStack)
+        transformAnnotationsForCrop(snapshot, cropRect);
+
+    // 框外标注被移除后，相邻快照可能变成同一状态，压缩掉无意义的撤销步骤。
+    auto sameAnnotation = [](const Annotation& left, const Annotation& right) {
+        return left.tool == right.tool && left.color == right.color
+               && left.width == right.width && left.fontSize == right.fontSize
+               && left.points == right.points && left.text == right.text
+               && left.id == right.id;
+    };
+    auto sameSnapshot = [&sameAnnotation](const QVector<Annotation>& left,
+                                          const QVector<Annotation>& right) {
+        if (left.size() != right.size())
+            return false;
+        for (int i = 0; i < left.size(); ++i) {
+            if (!sameAnnotation(left.at(i), right.at(i)))
+                return false;
+        }
+        return true;
+    };
+    auto pruneDuplicates = [&sameSnapshot](QVector<QVector<Annotation>>& snapshots) {
+        QVector<QVector<Annotation>> unique;
+        for (const QVector<Annotation>& snapshot : snapshots) {
+            if (unique.isEmpty() || !sameSnapshot(unique.last(), snapshot))
+                unique.append(snapshot);
+        }
+        snapshots = unique;
+    };
+    pruneDuplicates(m_undoStack);
+    pruneDuplicates(m_redoStack);
+    while (!m_undoStack.isEmpty() && sameSnapshot(m_undoStack.last(), m_annotations))
+        m_undoStack.removeLast();
+    while (!m_redoStack.isEmpty() && sameSnapshot(m_redoStack.last(), m_annotations))
+        m_redoStack.removeLast();
+
+    m_beforeChange.clear();
+    m_draft = Annotation();
+    m_selectedIndex = -1;
+    m_drawing = false;
+    m_moving = false;
+    m_moved = false;
+
+    exitCropMode();
+    resetViewForImage(true);
+    update();
+    if (isVisible())
+        setFocus(Qt::OtherFocusReason);
 }
 
 QRect AnnotationEditor::inlineEditorRect(const QPointF& imagePos) const
@@ -1066,20 +1500,26 @@ void AnnotationEditor::paintEvent(QPaintEvent* event)
     painter.translate(image.topLeft());
     painter.scale(image.width() / qreal(qMax(1, m_image.width())),
                   image.height() / qreal(qMax(1, m_image.height())));
+    painter.setClipRect(QRectF(m_image.rect()));
     drawAnnotations(painter, true, true);
     painter.restore();
+
+    if (m_cropMode)
+        drawCropOverlay(painter);
 
     const QRect leftBar = leftToolbarRect();
     theme::paintSoftShadow(painter, QRectF(leftBar), 12, 10);
     theme::paintGlassPanel(painter, QRectF(leftBar), 12);
 
-    for (int i = 0; i < toolButtonCount(); ++i) {
+    for (int i = 0; i < toolButtonCount(m_cropEnabled); ++i) {
         const auto button = static_cast<ToolButton>(i);
         const QRect area = toolButtonRect(button);
         const QRectF face = QRectF(area).adjusted(1, 1, -1, -1);
-        const bool hovered = m_hasHoveredTool && m_hoveredTool == button;
-        const bool pressed = m_hasPressedTool && m_pressedTool == button;
-        if (isActiveToolButton(button, m_tool)) {
+        const bool active = m_cropMode ? button == ToolButton::Crop
+                                       : isActiveToolButton(button, m_tool);
+        const bool hovered = !m_cropMode && m_hasHoveredTool && m_hoveredTool == button;
+        const bool pressed = !m_cropMode && m_hasPressedTool && m_pressedTool == button;
+        if (active) {
             theme::paintButtonHover(painter, face, 10, false);
             painter.setPen(QPen(theme::accent(), 1.5));
             painter.setBrush(Qt::NoBrush);
@@ -1091,11 +1531,16 @@ void AnnotationEditor::paintEvent(QPaintEvent* event)
         QColor color = theme::textPrimary();
         if (button == ToolButton::Select && m_tool == Tool::Select)
             color = theme::accent();
+        if (button == ToolButton::Crop && m_cropMode)
+            color = theme::accent();
         if (button == ToolButton::Color)
             color = m_color;
-        if ((button == ToolButton::Undo && m_undoStack.isEmpty())
-            || (button == ToolButton::Redo && m_redoStack.isEmpty())
-            || (button == ToolButton::Delete && m_selectedIndex < 0)) {
+        if (m_cropMode && button != ToolButton::Crop) {
+            color.setAlpha(70);
+        } else if (!m_cropMode
+                   && ((button == ToolButton::Undo && m_undoStack.isEmpty())
+                       || (button == ToolButton::Redo && m_redoStack.isEmpty())
+                       || (button == ToolButton::Delete && m_selectedIndex < 0))) {
             color.setAlpha(80);
         }
         drawToolIcon(painter, area, button, color);
@@ -1105,15 +1550,22 @@ void AnnotationEditor::paintEvent(QPaintEvent* event)
     theme::paintSoftShadow(painter, QRectF(actionBar), 12, 10);
     theme::paintGlassPanel(painter, QRectF(actionBar), 12);
 
-    for (ActionButton button : {ActionButton::Confirm, ActionButton::Save, ActionButton::Pin,
-                                ActionButton::Cancel}) {
+    const ActionButton normalButtons[] = {ActionButton::Confirm, ActionButton::Save,
+                                          ActionButton::Pin, ActionButton::Cancel};
+    const ActionButton cropButtons[] = {ActionButton::ApplyCrop, ActionButton::CancelCrop};
+    const ActionButton* buttons = m_cropMode ? cropButtons : normalButtons;
+    const int buttonCount = m_cropMode ? 2 : 4;
+    for (int i = 0; i < buttonCount; ++i) {
+        const ActionButton button = buttons[i];
         const QRect area = actionButtonRect(button);
         const QRectF face = QRectF(area).adjusted(1, 1, -1, -1);
         const bool pressed = m_hasPressedAction && m_pressedAction == button;
-        if (button == ActionButton::Confirm) {
+        const bool primary = button == ActionButton::Confirm || button == ActionButton::ApplyCrop;
+        const bool danger = button == ActionButton::Cancel || button == ActionButton::CancelCrop;
+        if (primary) {
             theme::paintPrimaryButton(painter, face, 10);
         } else if (button == m_hoveredAction || pressed) {
-            if (button == ActionButton::Cancel) {
+            if (danger) {
                 painter.setPen(Qt::NoPen);
                 painter.setBrush(QColor(255, 107, 107, pressed ? 58 : 34));
                 painter.drawRoundedRect(face, 10, 10);
@@ -1125,12 +1577,14 @@ void AnnotationEditor::paintEvent(QPaintEvent* event)
         QColor color = theme::textPrimary();
         switch (button) {
         case ActionButton::Confirm:
+        case ActionButton::ApplyCrop:
             color = Qt::white;
             break;
         case ActionButton::Pin:
             color = theme::accent();
             break;
         case ActionButton::Cancel:
+        case ActionButton::CancelCrop:
             color = theme::danger();
             break;
         default:
@@ -1139,6 +1593,7 @@ void AnnotationEditor::paintEvent(QPaintEvent* event)
 
         switch (button) {
         case ActionButton::Confirm:
+        case ActionButton::ApplyCrop:
             toolbaricons::drawCheckIcon(painter, area, color);
             break;
         case ActionButton::Save:
@@ -1148,6 +1603,7 @@ void AnnotationEditor::paintEvent(QPaintEvent* event)
             toolbaricons::drawPinIcon(painter, area, color);
             break;
         case ActionButton::Cancel:
+        case ActionButton::CancelCrop:
             toolbaricons::drawCrossIcon(painter, area, color);
             break;
         default:
@@ -1158,6 +1614,20 @@ void AnnotationEditor::paintEvent(QPaintEvent* event)
 
 void AnnotationEditor::keyPressEvent(QKeyEvent* event)
 {
+    if (m_cropMode) {
+        switch (event->key()) {
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+            triggerActionButton(ActionButton::ApplyCrop);
+            return;
+        case Qt::Key_Escape:
+            triggerActionButton(ActionButton::CancelCrop);
+            return;
+        default:
+            QWidget::keyPressEvent(event);
+            return;
+        }
+    }
     if ((event->modifiers() & Qt::ControlModifier) && event->key() == Qt::Key_Z) {
         if (event->modifiers() & Qt::ShiftModifier)
             redo();
@@ -1194,6 +1664,10 @@ void AnnotationEditor::mousePressEvent(QMouseEvent* event)
         finishTextAnnotation(true);
 
     if (event->button() == Qt::RightButton) {
+        if (m_cropMode) {
+            exitCropMode();
+            return;
+        }
         if (m_drawing) {
             m_drawing = false;
             m_draft = Annotation();
@@ -1206,15 +1680,22 @@ void AnnotationEditor::mousePressEvent(QMouseEvent* event)
     }
 
     const ToolButton toolCandidate = toolButtonAt(position);
-    const bool onToolButton = leftToolbarRect().contains(position)
+    const bool onDisabledToolbar = m_cropMode && leftToolbarRect().contains(position);
+    const bool onUiChrome = onDisabledToolbar
+                            || (m_cropMode && actionToolbarRect().contains(position));
+    const bool onToolButton = !m_cropMode && leftToolbarRect().contains(position)
                               && toolButtonRect(toolCandidate).contains(position);
     const ActionButton actionCandidate = actionButtonAt(position);
     const bool onActionButton = actionCandidate != ActionButton::None;
+    const CropRect::Handle cropHandle = m_cropMode ? cropHandleAt(event->position())
+                                                   : CropRect::Handle::None;
 
-    if (event->button() == Qt::MiddleButton
-        || (event->button() == Qt::LeftButton
-            && ((event->modifiers() & Qt::AltModifier) || (!onToolButton && !onActionButton
-                                                           && !imageRect().contains(position))))) {
+    if (!onUiChrome
+        && (event->button() == Qt::MiddleButton
+            || (event->button() == Qt::LeftButton
+                && ((event->modifiers() & Qt::AltModifier)
+                    || (!onToolButton && !onActionButton && cropHandle == CropRect::Handle::None
+                        && !imageRect().contains(position)))))) {
         m_windowDragging = true;
         m_windowDragOffset = event->globalPosition().toPoint() - frameGeometry().topLeft();
         setCursor(Qt::ClosedHandCursor);
@@ -1224,16 +1705,29 @@ void AnnotationEditor::mousePressEvent(QMouseEvent* event)
     if (event->button() != Qt::LeftButton)
         return;
 
-    if (onToolButton) {
-        m_hasPressedTool = true;
-        m_pressedTool = toolButtonAt(position);
-        update(leftToolbarRect());
-        return;
-    }
     if (onActionButton) {
         m_hasPressedAction = true;
-        m_pressedAction = actionButtonAt(position);
+        m_pressedAction = actionCandidate;
         update(actionToolbarRect());
+        return;
+    }
+    if (m_cropMode) {
+        if (onUiChrome || cropHandle == CropRect::Handle::None)
+            return;
+        m_cropDragging = true;
+        m_cropDragHandle = cropHandle;
+        m_cropHoveredHandle = cropHandle;
+        m_cropAtPress = m_crop;
+        m_cropDragStart = displayToCropImage(event->position());
+        m_tooltip->hideText();
+        setCursor(cropCursorAt(position, cropHandle));
+        update(imageRect());
+        return;
+    }
+    if (onToolButton) {
+        m_hasPressedTool = true;
+        m_pressedTool = toolCandidate;
+        update(leftToolbarRect());
         return;
     }
     if (!imageRect().contains(position))
@@ -1279,6 +1773,24 @@ void AnnotationEditor::mouseMoveEvent(QMouseEvent* event)
     if (m_windowDragging) {
         m_tooltip->hideText();
         move(event->globalPosition().toPoint() - m_windowDragOffset);
+        return;
+    }
+
+    if (m_cropMode) {
+        if (m_cropDragging) {
+            m_tooltip->hideText();
+            const QPointF current = displayToCropImage(event->position());
+            const QPoint delta(qRound(current.x() - m_cropDragStart.x()),
+                               qRound(current.y() - m_cropDragStart.y()));
+            CropRect candidate = m_cropAtPress;
+            if (candidate.resize(m_cropDragHandle, delta)
+                && candidate.rect() != m_crop.rect()) {
+                m_crop = candidate;
+                update(imageRect());
+            }
+            return;
+        }
+        updateCropHover(position, event->globalPosition().toPoint());
         return;
     }
 
@@ -1374,6 +1886,18 @@ void AnnotationEditor::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
 
+    if (m_cropMode) {
+        if (m_cropDragging) {
+            m_cropDragging = false;
+            m_cropDragHandle = CropRect::Handle::None;
+            m_cropHoveredHandle = cropHandleAt(event->position());
+            setCursor(cropCursorAt(position, m_cropHoveredHandle));
+            update(imageRect());
+            update(actionToolbarRect());
+        }
+        return;
+    }
+
     if (m_moving) {
         m_moving = false;
         if (m_moved) {
@@ -1447,6 +1971,8 @@ void AnnotationEditor::wheelEvent(QWheelEvent* event)
     const QPointF newLocal(image.left() + anchorX * m_displaySize.width(),
                            image.top() + anchorY * m_displaySize.height());
     move(pos() + (globalPos - mapToGlobal(newLocal.toPoint())));
+    if (m_cropMode)
+        updateCropHover(mapFromGlobal(globalPos), globalPos);
     event->accept();
 }
 
@@ -1461,6 +1987,11 @@ void AnnotationEditor::showEvent(QShowEvent* event)
 void AnnotationEditor::leaveEvent(QEvent* event)
 {
     m_tooltip->hideText();
+    if (m_cropMode && !m_cropDragging
+        && m_cropHoveredHandle != CropRect::Handle::None) {
+        m_cropHoveredHandle = CropRect::Handle::None;
+        update(imageRect());
+    }
     QWidget::leaveEvent(event);
 }
 
@@ -1544,6 +2075,9 @@ void AnnotationEditor::triggerToolButton(ToolButton button)
     case ToolButton::Delete:
         deleteSelected();
         return;
+    case ToolButton::Crop:
+        enterCropMode();
+        return;
     case ToolButton::Color: {
         QColor chosen;
         if (promptAnnotationColor(m_color, &chosen))
@@ -1576,6 +2110,12 @@ void AnnotationEditor::triggerActionButton(ActionButton button)
     case ActionButton::Cancel:
         emit canceled();
         break;
+    case ActionButton::ApplyCrop:
+        applyCrop();
+        return;
+    case ActionButton::CancelCrop:
+        exitCropMode();
+        return;
     default:
         return;
     }

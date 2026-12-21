@@ -80,4 +80,15 @@ inline void drawAnnotateIcon(QPainter& painter, const QRect& area, const QColor&
     painter.drawLine(center + QPointF(-5, 5), center + QPointF(-3, 6));
 }
 
+inline void drawCropIcon(QPainter& painter, const QRect& area, const QColor& color)
+{
+    prepareIconPen(painter, color);
+    const QPointF center = area.center();
+    // 两组交错的直角边，表示裁剪框
+    painter.drawLine(center + QPointF(-3, -8), center + QPointF(-3, 5));
+    painter.drawLine(center + QPointF(-3, 5), center + QPointF(8, 5));
+    painter.drawLine(center + QPointF(-8, -3), center + QPointF(5, -3));
+    painter.drawLine(center + QPointF(5, -3), center + QPointF(5, 8));
+}
+
 } // namespace toolbaricons
