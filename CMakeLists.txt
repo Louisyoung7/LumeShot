@@ -91,6 +91,7 @@ set(LUMESHOT_UPDATE_SOURCES
 set(LUMESHOT_UI_SOURCES
     src/ui/common/theme.cpp
     src/ui/tray/traycontroller.cpp
+    src/ui/editor/cropgeometry.cpp
     src/ui/editor/annotationeditor.cpp
     src/ui/selection/selectionoverlay.cpp
     src/ui/pin/pinwindow.cpp

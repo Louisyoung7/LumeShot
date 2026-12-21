@@ -4,6 +4,7 @@ set(LUMESHOT_TEST_SUPPORT_SOURCES
     ${PROJECT_SOURCE_DIR}/src/capture/scrollsession.cpp
     ${PROJECT_SOURCE_DIR}/src/capture/overlapdetector.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/longcapture/thumbnailmodel.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/editor/cropgeometry.cpp
     ${PROJECT_SOURCE_DIR}/src/update/version.cpp
     ${PROJECT_SOURCE_DIR}/src/update/releasemetadata.cpp
     ${PROJECT_SOURCE_DIR}/src/config/appsettings.cpp
@@ -18,6 +19,7 @@ set(LUMESHOT_TESTS
     tst_stitch
     tst_scrollsession
     tst_thumbnailmodel
+    tst_crop
     tst_version
     tst_releasemetadata
     tst_appsettings
